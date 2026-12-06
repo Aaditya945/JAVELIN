@@ -3,6 +3,7 @@ use tower_lsp::lsp_types::{
 };
 use tree_sitter::{Node, Tree};
 
+use crate::classfile::{GenericType, TypeArgument, TypeParamDecl};
 use crate::line_index::LineIndex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,13 +66,7 @@ impl SymbolDefKind {
     pub fn is_static_importable_member(&self) -> bool {
         matches!(
             self,
-            Self::Method
-                | Self::Field
-                | Self::EnumConstant
-                | Self::Class
-                | Self::Interface
-                | Self::Enum
-                | Self::Record
+            Self::Method | Self::Field | Self::EnumConstant | Self::Class | Self::Interface | Self::Enum | Self::Record
         )
     }
 }
@@ -88,6 +83,7 @@ pub struct ScopedSymbol {
     pub name: String,
     pub kind: SymbolDefKind,
     pub type_name: Option<String>,
+    pub generic_type: Option<GenericType>,
     pub signature: String,
     pub doc_comment: Option<String>,
     pub container_name: Option<String>,
@@ -96,7 +92,9 @@ pub struct ScopedSymbol {
     pub is_private: bool,
     pub is_static: bool,
     pub supertypes: Vec<String>,
+    pub type_params: Vec<TypeParamDecl>,
     pub param_types: Vec<String>,
+    pub generic_param_types: Vec<GenericType>,
     pub selection_range: Range,
     pub selection_start_byte: usize,
     pub selection_end_byte: usize,
@@ -141,6 +139,7 @@ fn collect_node(
                     name: pkg.clone(),
                     kind: SymbolDefKind::Package,
                     type_name: None,
+                    generic_type: None,
                     signature: format!("package {pkg}"),
                     doc_comment: None,
                     container_name: None,
@@ -149,7 +148,9 @@ fn collect_node(
                     is_private: false,
                     is_static: false,
                     supertypes: Vec::new(),
+                    type_params: Vec::new(),
                     param_types: Vec::new(),
+                    generic_param_types: Vec::new(),
                     selection_range: line_index.node_to_lsp_range(
                         source,
                         node.start_position(),
@@ -173,10 +174,7 @@ fn collect_node(
                     "static" => is_static = true,
                     "asterisk" => is_wildcard = true,
                     "scoped_identifier" | "identifier" => {
-                        base_name = Some(
-                            extract_ast_qualified_name(child, source)
-                                .unwrap_or_else(|| node_text(child, source)),
-                        );
+                        base_name = Some(extract_ast_qualified_name(child, source).unwrap_or_else(|| node_text(child, source)));
                     }
                     _ => {}
                 }
@@ -202,6 +200,7 @@ fn collect_node(
                             name: short_name.to_string(),
                             kind: SymbolDefKind::Import,
                             type_name: Some(imp.clone()),
+                            generic_type: None,
                             signature: sig,
                             doc_comment: None,
                             container_name: None,
@@ -210,7 +209,9 @@ fn collect_node(
                             is_private: false,
                             is_static: false,
                             supertypes: Vec::new(),
+                            type_params: Vec::new(),
                             param_types: Vec::new(),
+                            generic_param_types: Vec::new(),
                             selection_range: line_index.node_to_lsp_range(
                                 source,
                                 node.start_position(),
@@ -239,6 +240,7 @@ fn collect_node(
             let doc_comment = extract_leading_javadoc(node, source);
             let (is_public, is_protected, is_private, is_static) = extract_modifiers(node);
             let supertypes = extract_supertypes(node, source);
+            let type_params = extract_type_parameters(node, source);
             let mut next_container = container.map(|s| s.to_string());
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = node_text(name_node, source);
@@ -246,11 +248,18 @@ fn collect_node(
                     Some(parent) => format!("{parent}.{name}"),
                     None => name.clone(),
                 });
+                let sig = if type_params.is_empty() {
+                    format!("{} {}", kind.label(), name)
+                } else {
+                    let tps: Vec<String> = type_params.iter().map(ToString::to_string).collect();
+                    format!("{} {}<{}>", kind.label(), name, tps.join(", "))
+                };
                 model.symbols.push(ScopedSymbol {
                     name: name.clone(),
                     kind: kind.clone(),
                     type_name: Some(name.clone()),
-                    signature: format!("{} {}", kind.label(), name),
+                    generic_type: None,
+                    signature: sig,
                     doc_comment,
                     container_name: container.map(|s| s.to_string()),
                     is_public,
@@ -258,7 +267,9 @@ fn collect_node(
                     is_private,
                     is_static,
                     supertypes,
+                    type_params,
                     param_types: Vec::new(),
+                    generic_param_types: Vec::new(),
                     selection_range: line_index.node_to_lsp_range(
                         source,
                         name_node.start_position(),
@@ -280,19 +291,19 @@ fn collect_node(
                     let mut cursor = params.walk();
                     for child in params.children(&mut cursor) {
                         if child.kind() == "formal_parameter" {
-                            let ty = child
-                                .child_by_field_name("type")
-                                .map(|n| node_text(n, source));
+                            let ty = child.child_by_field_name("type").map(|n| node_text(n, source));
                             if let Some(id) = child.child_by_field_name("name") {
                                 let name = node_text(id, source);
                                 let sig = match &ty {
                                     Some(t) => format!("{t} {name}"),
                                     None => name.clone(),
                                 };
+                                let generic_ty = ty.as_deref().and_then(parse_source_generic_type);
                                 model.symbols.push(ScopedSymbol {
                                     name,
                                     kind: SymbolDefKind::Field,
                                     type_name: ty,
+                                    generic_type: generic_ty,
                                     signature: sig,
                                     doc_comment: None,
                                     container_name: next_container.clone(),
@@ -301,7 +312,9 @@ fn collect_node(
                                     is_private: false,
                                     is_static: false,
                                     supertypes: Vec::new(),
+                                    type_params: Vec::new(),
                                     param_types: Vec::new(),
+                                    generic_param_types: Vec::new(),
                                     selection_range: line_index.node_to_lsp_range(
                                         source,
                                         id.start_position(),
@@ -347,6 +360,7 @@ fn collect_node(
                     name,
                     kind: SymbolDefKind::EnumConstant,
                     type_name: container.map(|s| s.to_string()),
+                    generic_type: container.and_then(parse_source_generic_type),
                     signature: sig,
                     doc_comment,
                     container_name: container.map(|s| s.to_string()),
@@ -355,7 +369,9 @@ fn collect_node(
                     is_private: false,
                     is_static: true,
                     supertypes: Vec::new(),
+                    type_params: Vec::new(),
                     param_types: Vec::new(),
+                    generic_param_types: Vec::new(),
                     selection_range: line_index.node_to_lsp_range(
                         source,
                         name_node.start_position(),
@@ -377,9 +393,8 @@ fn collect_node(
             };
             let doc_comment = extract_leading_javadoc(node, source);
             let (is_public, is_protected, is_private, is_static) = extract_modifiers(node);
-            let ret_type = node
-                .child_by_field_name("type")
-                .map(|n| node_text(n, source));
+            let type_params = extract_type_parameters(node, source);
+            let ret_type = node.child_by_field_name("type").map(|n| node_text(n, source));
             let params_node = node.child_by_field_name("parameters");
             let params_text = params_node
                 .map(|n| node_text(n, source))
@@ -387,16 +402,27 @@ fn collect_node(
             let param_types = params_node
                 .map(|n| extract_param_types(n, source))
                 .unwrap_or_default();
+            let generic_param_types = params_node
+                .map(|n| extract_generic_param_types(n, source))
+                .unwrap_or_default();
+            let generic_ret_type = ret_type.as_deref().and_then(parse_source_generic_type);
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = node_text(name_node, source);
+                let tp_prefix = if type_params.is_empty() {
+                    String::new()
+                } else {
+                    let tps: Vec<String> = type_params.iter().map(ToString::to_string).collect();
+                    format!("<{}> ", tps.join(", "))
+                };
                 let sig = match &ret_type {
-                    Some(rt) => format!("{rt} {name}{params_text}"),
-                    None => format!("{name}{params_text}"),
+                    Some(rt) => format!("{tp_prefix}{rt} {name}{params_text}"),
+                    None => format!("{tp_prefix}{name}{params_text}"),
                 };
                 model.symbols.push(ScopedSymbol {
                     name,
                     kind,
                     type_name: ret_type,
+                    generic_type: generic_ret_type,
                     signature: sig,
                     doc_comment,
                     container_name: container.map(|s| s.to_string()),
@@ -405,7 +431,9 @@ fn collect_node(
                     is_private,
                     is_static,
                     supertypes: Vec::new(),
+                    type_params,
                     param_types,
+                    generic_param_types,
                     selection_range: line_index.node_to_lsp_range(
                         source,
                         name_node.start_position(),
@@ -441,6 +469,7 @@ fn collect_node(
                             name: name.clone(),
                             kind: SymbolDefKind::Parameter,
                             type_name: None,
+                            generic_type: None,
                             signature: name,
                             doc_comment: None,
                             container_name: container.map(|s| s.to_string()),
@@ -449,7 +478,9 @@ fn collect_node(
                             is_private: false,
                             is_static: false,
                             supertypes: Vec::new(),
+                            type_params: Vec::new(),
                             param_types: Vec::new(),
+                            generic_param_types: Vec::new(),
                             selection_range: line_index.node_to_lsp_range(
                                 source,
                                 params.start_position(),
@@ -470,6 +501,7 @@ fn collect_node(
                                     name: name.clone(),
                                     kind: SymbolDefKind::Parameter,
                                     type_name: None,
+                                    generic_type: None,
                                     signature: name,
                                     doc_comment: None,
                                     container_name: container.map(|s| s.to_string()),
@@ -478,7 +510,9 @@ fn collect_node(
                                     is_private: false,
                                     is_static: false,
                                     supertypes: Vec::new(),
+                                    type_params: Vec::new(),
                                     param_types: Vec::new(),
+                                    generic_param_types: Vec::new(),
                                     selection_range: line_index.node_to_lsp_range(
                                         source,
                                         child.start_position(),
@@ -503,19 +537,19 @@ fn collect_node(
             return;
         }
         "formal_parameter" | "spread_parameter" | "catch_formal_parameter" => {
-            let ty = node
-                .child_by_field_name("type")
-                .map(|n| node_text(n, source));
+            let ty = node.child_by_field_name("type").map(|n| node_text(n, source));
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = node_text(name_node, source);
                 let sig = match &ty {
                     Some(t) => format!("{t} {name}"),
                     None => name.clone(),
                 };
+                let generic_ty = ty.as_deref().and_then(parse_source_generic_type);
                 model.symbols.push(ScopedSymbol {
                     name,
                     kind: SymbolDefKind::Parameter,
                     type_name: ty,
+                    generic_type: generic_ty,
                     signature: sig,
                     doc_comment: None,
                     container_name: container.map(|s| s.to_string()),
@@ -524,7 +558,9 @@ fn collect_node(
                     is_private: false,
                     is_static: false,
                     supertypes: Vec::new(),
+                    type_params: Vec::new(),
                     param_types: Vec::new(),
+                    generic_param_types: Vec::new(),
                     selection_range: line_index.node_to_lsp_range(
                         source,
                         name_node.start_position(),
@@ -539,19 +575,19 @@ fn collect_node(
             return;
         }
         "resource" => {
-            let ty = node
-                .child_by_field_name("type")
-                .map(|n| node_text(n, source));
+            let ty = node.child_by_field_name("type").map(|n| node_text(n, source));
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = node_text(name_node, source);
                 let sig = match &ty {
                     Some(t) => format!("{t} {name}"),
                     None => name.clone(),
                 };
+                let generic_ty = ty.as_deref().and_then(parse_source_generic_type);
                 model.symbols.push(ScopedSymbol {
                     name,
                     kind: SymbolDefKind::LocalVariable,
                     type_name: ty,
+                    generic_type: generic_ty,
                     signature: sig,
                     doc_comment: None,
                     container_name: container.map(|s| s.to_string()),
@@ -560,7 +596,9 @@ fn collect_node(
                     is_private: false,
                     is_static: false,
                     supertypes: Vec::new(),
+                    type_params: Vec::new(),
                     param_types: Vec::new(),
+                    generic_param_types: Vec::new(),
                     selection_range: line_index.node_to_lsp_range(
                         source,
                         name_node.start_position(),
@@ -591,9 +629,7 @@ fn collect_node(
             } else {
                 (false, false, false, false)
             };
-            let ty = node
-                .child_by_field_name("type")
-                .map(|n| node_text(n, source));
+            let ty = node.child_by_field_name("type").map(|n| node_text(n, source));
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
                 if child.kind() == "variable_declarator" {
@@ -612,6 +648,7 @@ fn collect_node(
                             name,
                             kind: kind.clone(),
                             type_name: ty.clone(),
+                            generic_type: ty.as_deref().and_then(parse_source_generic_type),
                             signature: sig,
                             doc_comment: doc_comment.clone(),
                             container_name: container.map(|s| s.to_string()),
@@ -620,7 +657,9 @@ fn collect_node(
                             is_private,
                             is_static,
                             supertypes: Vec::new(),
+                            type_params: Vec::new(),
                             param_types: Vec::new(),
+                            generic_param_types: Vec::new(),
                             selection_range: line_index.node_to_lsp_range(
                                 source,
                                 id.start_position(),
@@ -639,19 +678,19 @@ fn collect_node(
         "enhanced_for_statement" => {
             let b_start = node.start_byte();
             let b_end = node.end_byte();
-            let ty = node
-                .child_by_field_name("type")
-                .map(|n| node_text(n, source));
+            let ty = node.child_by_field_name("type").map(|n| node_text(n, source));
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = node_text(name_node, source);
                 let sig = match &ty {
                     Some(t) => format!("{t} {name}"),
                     None => name.clone(),
                 };
+                let generic_ty = ty.as_deref().and_then(parse_source_generic_type);
                 model.symbols.push(ScopedSymbol {
                     name,
                     kind: SymbolDefKind::LocalVariable,
                     type_name: ty,
+                    generic_type: generic_ty,
                     signature: sig,
                     doc_comment: None,
                     container_name: container.map(|s| s.to_string()),
@@ -660,7 +699,9 @@ fn collect_node(
                     is_private: false,
                     is_static: false,
                     supertypes: Vec::new(),
+                    type_params: Vec::new(),
                     param_types: Vec::new(),
+                    generic_param_types: Vec::new(),
                     selection_range: line_index.node_to_lsp_range(
                         source,
                         name_node.start_position(),
@@ -771,7 +812,10 @@ fn extract_leading_javadoc(node: Node, source: &str) -> Option<String> {
 }
 
 fn clean_javadoc(raw: &str) -> String {
-    let trimmed = raw.trim_start_matches("/**").trim_end_matches("*/").trim();
+    let trimmed = raw
+        .trim_start_matches("/**")
+        .trim_end_matches("*/")
+        .trim();
     trimmed
         .lines()
         .map(|line| line.trim().trim_start_matches('*').trim())
@@ -1029,6 +1073,7 @@ fn extract_param_types(params_node: Node, source: &str) -> Vec<String> {
                         || sub.kind() == "floating_point_type"
                         || sub.kind() == "boolean_type"
                         || sub.kind() == "array_type"
+                        || sub.kind() == "generic_type"
                     {
                         ty = normalize_type_for_signature(&node_text(sub, source));
                         break;
@@ -1037,6 +1082,51 @@ fn extract_param_types(params_node: Node, source: &str) -> Vec<String> {
                 if !ty.is_empty() {
                     ty.push_str("[]");
                     out.push(ty);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+
+fn extract_generic_param_types(params_node: Node, source: &str) -> Vec<GenericType> {
+    let mut out = Vec::new();
+    let mut cursor = params_node.walk();
+    for child in params_node.children(&mut cursor) {
+        match child.kind() {
+            "formal_parameter" => {
+                if let Some(ty_node) = child.child_by_field_name("type") {
+                    if let Some(mut gt) = parse_source_generic_type(&node_text(ty_node, source)) {
+                        if let Some(dims) = child.child_by_field_name("dimensions") {
+                            let dim_text = node_text(dims, source).replace(' ', "");
+                            let pairs = dim_text.matches("[]").count();
+                            for _ in 0..pairs {
+                                gt = GenericType::Array(Box::new(gt));
+                            }
+                        }
+                        out.push(gt);
+                    }
+                }
+            }
+            "spread_parameter" => {
+                let mut sc = child.walk();
+                for sub in child.children(&mut sc) {
+                    if sub.kind().ends_with("type")
+                        || sub.kind() == "type_identifier"
+                        || sub.kind() == "scoped_type_identifier"
+                        || sub.kind() == "integral_type"
+                        || sub.kind() == "floating_point_type"
+                        || sub.kind() == "boolean_type"
+                        || sub.kind() == "array_type"
+                        || sub.kind() == "generic_type"
+                    {
+                        if let Some(gt) = parse_source_generic_type(&node_text(sub, source)) {
+                            out.push(GenericType::Array(Box::new(gt)));
+                        }
+                        break;
+                    }
                 }
             }
             _ => {}
@@ -1057,4 +1147,274 @@ fn normalize_type_for_signature(raw: &str) -> String {
         }
     }
     out
+}
+
+fn extract_type_parameters(node: Node, source: &str) -> Vec<TypeParamDecl> {
+    let tp_node = match node.child_by_field_name("type_parameters") {
+        Some(tp) => Some(tp),
+        None => {
+            let mut cursor = node.walk();
+            let mut found = None;
+            for c in node.children(&mut cursor) {
+                if c.kind() == "type_parameters" {
+                    found = Some(c);
+                    break;
+                }
+            }
+            found
+        }
+    };
+    let Some(tp_node) = tp_node else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut cursor = tp_node.walk();
+    for child in tp_node.children(&mut cursor) {
+        if child.kind() != "type_parameter" {
+            continue;
+        }
+        let mut name = String::new();
+        let mut bounds = Vec::new();
+        let mut tc = child.walk();
+        for sub in child.children(&mut tc) {
+            match sub.kind() {
+                "type_identifier" if name.is_empty() => {
+                    name = node_text(sub, source);
+                }
+                "type_bound" => {
+                    let mut bc = sub.walk();
+                    for b in sub.children(&mut bc) {
+                        if matches!(
+                            b.kind(),
+                            "type_identifier"
+                                | "scoped_type_identifier"
+                                | "generic_type"
+                                | "array_type"
+                        ) {
+                            if let Some(gt) = parse_source_generic_type(&node_text(b, source)) {
+                                bounds.push(gt);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !name.is_empty() {
+            out.push(TypeParamDecl { name, bounds });
+        }
+    }
+    out
+}
+
+/// Parses a Java source-level type expression (e.g. `List<String>`, `Map<String, ? extends Number>`, `int[]`)
+/// into a `GenericType`. Returns `None` on empty or malformed input.
+pub fn parse_source_generic_type(raw: &str) -> Option<GenericType> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut p = SourceTypeParser {
+        bytes: trimmed.as_bytes(),
+        pos: 0,
+        depth: 0,
+    };
+    let ty = p.parse_type()?;
+    p.skip_ws();
+    if p.pos != p.bytes.len() {
+        return None;
+    }
+    Some(ty)
+}
+
+struct SourceTypeParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    depth: usize,
+}
+
+impl<'a> SourceTypeParser<'a> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(b) = self.peek() {
+            if b.is_ascii_whitespace() {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn read_ident(&mut self) -> Option<String> {
+        self.skip_ws();
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_alphanumeric() || b == b'_' || b == b'$' {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return None;
+        }
+        std::str::from_utf8(&self.bytes[start..self.pos])
+            .ok()
+            .map(ToString::to_string)
+    }
+
+    fn parse_type(&mut self) -> Option<GenericType> {
+        self.depth += 1;
+        if self.depth > 64 {
+            return None;
+        }
+        let first = self.read_ident()?;
+        self.skip_ws();
+        let mut full_fqn = first;
+        let first_args = if self.peek() == Some(b'<') {
+            self.parse_type_args()?
+        } else {
+            Vec::new()
+        };
+
+        let mut current = if first_args.is_empty() && is_primitive_name(&full_fqn) {
+            GenericType::Primitive(full_fqn.clone())
+        } else {
+            GenericType::Class {
+                fqn: full_fqn.clone(),
+                type_args: first_args,
+                outer: None,
+            }
+        };
+
+        loop {
+            self.skip_ws();
+            if self.peek() != Some(b'.') {
+                break;
+            }
+            if matches!(current, GenericType::Primitive(_)) {
+                return None;
+            }
+            self.pos += 1;
+            let seg = self.read_ident()?;
+            self.skip_ws();
+            let seg_args = if self.peek() == Some(b'<') {
+                self.parse_type_args()?
+            } else {
+                Vec::new()
+            };
+            full_fqn = format!("{full_fqn}.{seg}");
+            let has_outer_args = match &current {
+                GenericType::Class {
+                    type_args, outer, ..
+                } => !type_args.is_empty() || outer.is_some(),
+                _ => false,
+            };
+            current = if has_outer_args {
+                GenericType::Class {
+                    fqn: full_fqn.clone(),
+                    type_args: seg_args,
+                    outer: Some(Box::new(current)),
+                }
+            } else {
+                GenericType::Class {
+                    fqn: full_fqn.clone(),
+                    type_args: seg_args,
+                    outer: None,
+                }
+            };
+        }
+
+        loop {
+            self.skip_ws();
+            if self.peek() != Some(b'[') {
+                break;
+            }
+            self.pos += 1;
+            self.skip_ws();
+            if self.peek() != Some(b']') {
+                return None;
+            }
+            self.pos += 1;
+            current = GenericType::Array(Box::new(current));
+        }
+
+        self.depth = self.depth.saturating_sub(1);
+        Some(current)
+    }
+
+    fn parse_type_args(&mut self) -> Option<Vec<TypeArgument>> {
+        self.depth += 1;
+        if self.depth > 64 {
+            return None;
+        }
+        if self.peek() != Some(b'<') {
+            return None;
+        }
+        self.pos += 1;
+        let mut args = Vec::new();
+        loop {
+            self.skip_ws();
+            if self.peek() == Some(b'>') {
+                if args.is_empty() {
+                    return None;
+                }
+                self.pos += 1;
+                break;
+            }
+            args.push(self.parse_type_arg()?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                }
+                Some(b'>') => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        self.depth = self.depth.saturating_sub(1);
+        Some(args)
+    }
+
+    fn parse_type_arg(&mut self) -> Option<TypeArgument> {
+        self.skip_ws();
+        if self.peek() == Some(b'?') {
+            self.pos += 1;
+            self.skip_ws();
+            if self.consume_keyword("extends") {
+                return Some(TypeArgument::Extends(self.parse_type()?));
+            }
+            if self.consume_keyword("super") {
+                return Some(TypeArgument::Super(self.parse_type()?));
+            }
+            return Some(TypeArgument::Wildcard);
+        }
+        Some(TypeArgument::Exact(self.parse_type()?))
+    }
+
+    fn consume_keyword(&mut self, kw: &str) -> bool {
+        let rest = &self.bytes[self.pos..];
+        let kb = kw.as_bytes();
+        if rest.len() > kb.len() && &rest[..kb.len()] == kb && rest[kb.len()].is_ascii_whitespace()
+        {
+            self.pos += kb.len();
+            self.skip_ws();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn is_primitive_name(s: &str) -> bool {
+    matches!(
+        s,
+        "byte" | "char" | "double" | "float" | "int" | "long" | "short" | "boolean" | "void"
+    )
 }

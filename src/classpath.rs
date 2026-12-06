@@ -9,7 +9,10 @@ use tower_lsp::lsp_types::{
 };
 use zip::ZipArchive;
 
-use crate::classfile::{parse_class_bytes, ClassFieldInfo, ClassMethodInfo, ParsedClassFile};
+use crate::classfile::{
+    parse_class_bytes, ClassFieldInfo, ClassMethodInfo, GenericType, ParsedClassFile,
+    TypeArgument, TypeParamDecl,
+};
 use crate::scope::ImportSpec;
 
 /// Maximum decompressed size (16 MB) accepted for a single `.class` entry inside a JAR.
@@ -20,13 +23,11 @@ pub enum ClassOrigin {
     /// Built-in fallback metadata for core JDK types (used when full JDK jmods/jimage is absent).
     FallbackJdkMetadata,
     /// Real JDK bytecode loaded lazily from `jmods/` or `lib/modules`.
-    Jdk {
-        module: String,
-    },
+    Jdk { module: String },
     Jar(PathBuf),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClasspathEntry {
     pub class: ParsedClassFile,
     pub origin: ClassOrigin,
@@ -227,9 +228,7 @@ impl ClasspathIndex {
         if state.classes.contains_key(&fqn) {
             return false;
         }
-        state
-            .classes
-            .insert(fqn.clone(), ClasspathEntry { class: cls, origin });
+        state.classes.insert(fqn.clone(), ClasspathEntry { class: cls, origin });
         let list = state.by_simple_name.entry(simple).or_default();
         if !list.contains(&fqn) {
             list.push(fqn);
@@ -558,31 +557,54 @@ impl ClasspathIndex {
         let mut items = Vec::new();
 
         for f in fields {
-            let short_ty = f.type_name.rsplit('.').next().unwrap_or(&f.type_name);
+            let short_ty = f
+                .generic_type
+                .as_ref()
+                .map(GenericType::short_name)
+                .unwrap_or_else(|| {
+                    f.type_name
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or(&f.type_name)
+                        .to_string()
+                });
             items.push(CompletionItem {
                 label: f.name,
                 kind: Some(CompletionItemKind::FIELD),
-                detail: Some(short_ty.to_string()),
+                detail: Some(short_ty),
                 ..Default::default()
             });
         }
 
         for m in methods {
-            let short_ret = m.return_type.rsplit('.').next().unwrap_or(&m.return_type);
-            let params: Vec<&str> = m
-                .param_types
-                .iter()
-                .map(|p| p.rsplit('.').next().unwrap_or(p.as_str()))
-                .collect();
+            let short_ret = m
+                .generic_return_type
+                .as_ref()
+                .map(GenericType::short_name)
+                .unwrap_or_else(|| {
+                    m.return_type
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or(&m.return_type)
+                        .to_string()
+                });
+            let params: Vec<String> = if m.generic_param_types.len() == m.param_types.len()
+                && !m.generic_param_types.is_empty()
+            {
+                m.generic_param_types
+                    .iter()
+                    .map(GenericType::short_name)
+                    .collect()
+            } else {
+                m.param_types
+                    .iter()
+                    .map(|p| p.rsplit('.').next().unwrap_or(p.as_str()).to_string())
+                    .collect()
+            };
             items.push(CompletionItem {
                 label: m.name.clone(),
                 kind: Some(CompletionItemKind::METHOD),
-                detail: Some(format!(
-                    "{}({}) -> {}",
-                    m.name,
-                    params.join(", "),
-                    short_ret
-                )),
+                detail: Some(format!("{}({}) -> {}", m.name, params.join(", "), short_ret)),
                 ..Default::default()
             });
         }
@@ -610,10 +632,16 @@ impl ClasspathIndex {
         } else {
             "class"
         };
-        let header = if mods.is_empty() {
-            format!("{kind} {}", cls.fqn)
+        let tp_suffix = if cls.type_params.is_empty() {
+            String::new()
         } else {
-            format!("{} {kind} {}", mods.join(" "), cls.fqn)
+            let tps: Vec<String> = cls.type_params.iter().map(ToString::to_string).collect();
+            format!("<{}>", tps.join(", "))
+        };
+        let header = if mods.is_empty() {
+            format!("{kind} {}{tp_suffix}", cls.fqn)
+        } else {
+            format!("{} {kind} {}{tp_suffix}", mods.join(" "), cls.fqn)
         };
         let origin_label = match &entry.origin {
             ClassOrigin::FallbackJdkMetadata => "Fallback JDK metadata".to_string(),
@@ -629,12 +657,22 @@ impl ClasspathIndex {
             .as_deref()
             .map(|p| format!("\n\nPackage: `{p}`"))
             .unwrap_or_default();
-        let sup = cls
-            .super_class
-            .as_deref()
-            .map(|s| format!("\nExtends: `{s}`"))
-            .unwrap_or_default();
-        let ifaces = if cls.interfaces.is_empty() {
+        let sup = if let Some(gsup) = &cls.generic_super_class {
+            format!("\nExtends: `{gsup}`")
+        } else {
+            cls.super_class
+                .as_deref()
+                .map(|s| format!("\nExtends: `{s}`"))
+                .unwrap_or_default()
+        };
+        let ifaces = if !cls.generic_interfaces.is_empty() {
+            let list: Vec<String> = cls
+                .generic_interfaces
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            format!("\nImplements: `{}`", list.join("`, `"))
+        } else if cls.interfaces.is_empty() {
             String::new()
         } else {
             format!("\nImplements: `{}`", cls.interfaces.join("`, `"))
@@ -655,218 +693,90 @@ impl ClasspathIndex {
 
     fn seed_fallback_jdk_metadata(&self) {
         let core = vec![
-            cls(
-                "java.lang.Object",
-                None,
-                vec![],
-                false,
-                false,
-                true,
-                false,
-                false,
-                vec![],
-                vec![
-                    m("toString", vec![], "java.lang.String", false),
-                    m("equals", vec!["java.lang.Object"], "boolean", false),
-                    m("hashCode", vec![], "int", false),
-                    m("getClass", vec![], "java.lang.Class", false),
-                ],
-            ),
-            cls(
-                "java.lang.CharSequence",
-                None,
-                vec![],
-                true,
-                false,
-                true,
-                true,
-                false,
-                vec![],
-                vec![
-                    m("length", vec![], "int", false),
-                    m("charAt", vec!["int"], "char", false),
-                    m(
-                        "subSequence",
-                        vec!["int", "int"],
-                        "java.lang.CharSequence",
-                        false,
-                    ),
-                ],
-            ),
-            cls(
-                "java.lang.Class",
-                Some("java.lang.Object"),
-                vec![],
-                false,
-                false,
-                true,
-                false,
-                true,
-                vec![],
-                vec![
-                    m("getName", vec![], "java.lang.String", false),
-                    m("getSimpleName", vec![], "java.lang.String", false),
-                ],
-            ),
-            cls(
-                "java.lang.String",
-                Some("java.lang.Object"),
-                vec!["java.lang.CharSequence"],
-                false,
-                false,
-                true,
-                false,
-                true,
-                vec![],
-                vec![
-                    m("length", vec![], "int", false),
-                    m("isEmpty", vec![], "boolean", false),
-                    m("isBlank", vec![], "boolean", false),
-                    m("charAt", vec!["int"], "char", false),
-                    m("substring", vec!["int", "int"], "java.lang.String", false),
-                    m("toLowerCase", vec![], "java.lang.String", false),
-                    m("toUpperCase", vec![], "java.lang.String", false),
-                    m("trim", vec![], "java.lang.String", false),
-                    m("contains", vec!["java.lang.CharSequence"], "boolean", false),
-                    m(
-                        "split",
-                        vec!["java.lang.String"],
-                        "java.lang.String[]",
-                        false,
-                    ),
-                    m(
-                        "valueOf",
-                        vec!["java.lang.Object"],
-                        "java.lang.String",
-                        true,
-                    ),
-                ],
-            ),
-            cls(
-                "java.io.InputStream",
-                Some("java.lang.Object"),
-                vec![],
-                false,
-                false,
-                true,
-                true,
-                false,
-                vec![],
-                vec![
-                    m("read", vec![], "int", false),
-                    m("close", vec![], "void", false),
-                ],
-            ),
-            cls(
-                "java.io.PrintStream",
-                Some("java.lang.Object"),
-                vec![],
-                false,
-                false,
-                true,
-                false,
-                false,
-                vec![],
-                vec![
-                    m("println", vec!["java.lang.String"], "void", false),
-                    m("print", vec!["java.lang.String"], "void", false),
-                    m(
-                        "printf",
-                        vec!["java.lang.String", "java.lang.Object[]"],
-                        "java.io.PrintStream",
-                        false,
-                    ),
-                ],
-            ),
-            cls(
-                "java.lang.System",
-                Some("java.lang.Object"),
-                vec![],
-                false,
-                false,
-                true,
-                false,
-                true,
-                vec![
-                    f("out", "java.io.PrintStream", true),
-                    f("err", "java.io.PrintStream", true),
-                    f("in", "java.io.InputStream", true),
-                ],
-                vec![
-                    m("currentTimeMillis", vec![], "long", true),
-                    m("exit", vec!["int"], "void", true),
-                ],
-            ),
-            cls(
-                "java.util.Collection",
-                None,
-                vec![],
-                true,
-                false,
-                true,
-                true,
-                false,
-                vec![],
-                vec![
+            cls("java.lang.Object", None, vec![], false, false, true, false, false, vec![], vec![
+                m("toString", vec![], "java.lang.String", false),
+                m("equals", vec!["java.lang.Object"], "boolean", false),
+                m("hashCode", vec![], "int", false),
+                m("getClass", vec![], "java.lang.Class", false),
+            ]),
+            cls("java.lang.CharSequence", None, vec![], true, false, true, true, false, vec![], vec![
+                m("length", vec![], "int", false),
+                m("charAt", vec!["int"], "char", false),
+                m("subSequence", vec!["int", "int"], "java.lang.CharSequence", false),
+            ]),
+            cls("java.lang.Class", Some("java.lang.Object"), vec![], false, false, true, false, true, vec![], vec![
+                m("getName", vec![], "java.lang.String", false),
+                m("getSimpleName", vec![], "java.lang.String", false),
+            ]),
+            cls("java.lang.String", Some("java.lang.Object"), vec!["java.lang.CharSequence"], false, false, true, false, true, vec![], vec![
+                m("length", vec![], "int", false),
+                m("isEmpty", vec![], "boolean", false),
+                m("isBlank", vec![], "boolean", false),
+                m("charAt", vec!["int"], "char", false),
+                m("substring", vec!["int", "int"], "java.lang.String", false),
+                m("toLowerCase", vec![], "java.lang.String", false),
+                m("toUpperCase", vec![], "java.lang.String", false),
+                m("trim", vec![], "java.lang.String", false),
+                m("contains", vec!["java.lang.CharSequence"], "boolean", false),
+                m("split", vec!["java.lang.String"], "java.lang.String[]", false),
+                m("valueOf", vec!["java.lang.Object"], "java.lang.String", true),
+            ]),
+            cls("java.io.InputStream", Some("java.lang.Object"), vec![], false, false, true, true, false, vec![], vec![
+                m("read", vec![], "int", false),
+                m("close", vec![], "void", false),
+            ]),
+            cls("java.io.PrintStream", Some("java.lang.Object"), vec![], false, false, true, false, false, vec![], vec![
+                m("println", vec!["java.lang.String"], "void", false),
+                m("print", vec!["java.lang.String"], "void", false),
+                m("printf", vec!["java.lang.String", "java.lang.Object[]"], "java.io.PrintStream", false),
+            ]),
+            cls("java.lang.System", Some("java.lang.Object"), vec![], false, false, true, false, true, vec![
+                f("out", "java.io.PrintStream", true),
+                f("err", "java.io.PrintStream", true),
+                f("in", "java.io.InputStream", true),
+            ], vec![
+                m("currentTimeMillis", vec![], "long", true),
+                m("exit", vec!["int"], "void", true),
+            ]),
+            {
+                let mut c = cls("java.util.Collection", None, vec![], true, false, true, true, false, vec![], vec![
                     m("size", vec![], "int", false),
                     m("isEmpty", vec![], "boolean", false),
-                    m("add", vec!["java.lang.Object"], "boolean", false),
+                    mg("add", vec!["java.lang.Object"], vec![tv("E")], "boolean", Some(prim("boolean")), false),
                     m("contains", vec!["java.lang.Object"], "boolean", false),
                     m("clear", vec![], "void", false),
-                ],
-            ),
-            cls(
-                "java.util.List",
-                None,
-                vec!["java.util.Collection"],
-                true,
-                false,
-                true,
-                true,
-                false,
-                vec![],
-                vec![
-                    m("get", vec!["int"], "java.lang.Object", false),
-                    m("remove", vec!["int"], "java.lang.Object", false),
-                ],
-            ),
-            cls(
-                "java.util.ArrayList",
-                Some("java.lang.Object"),
-                vec!["java.util.List"],
-                false,
-                false,
-                true,
-                false,
-                false,
-                vec![],
-                vec![
+                ]);
+                c.type_params = vec![tp("E")];
+                c
+            },
+            {
+                let mut c = cls("java.util.List", None, vec!["java.util.Collection"], true, false, true, true, false, vec![], vec![
+                    mg("get", vec!["int"], vec![prim("int")], "java.lang.Object", Some(tv("E")), false),
+                    mg("remove", vec!["int"], vec![prim("int")], "java.lang.Object", Some(tv("E")), false),
+                ]);
+                c.type_params = vec![tp("E")];
+                c.generic_interfaces = vec![gcls("java.util.Collection", vec![TypeArgument::Exact(tv("E"))])];
+                c
+            },
+            {
+                let mut c = cls("java.util.ArrayList", Some("java.lang.Object"), vec!["java.util.List"], false, false, true, false, false, vec![], vec![
                     m("ensureCapacity", vec!["int"], "void", false),
                     m("trimToSize", vec![], "void", false),
-                ],
-            ),
-            cls(
-                "java.util.Map",
-                None,
-                vec![],
-                true,
-                false,
-                true,
-                true,
-                false,
-                vec![],
-                vec![
-                    m("get", vec!["java.lang.Object"], "java.lang.Object", false),
-                    m(
-                        "put",
-                        vec!["java.lang.Object", "java.lang.Object"],
-                        "java.lang.Object",
-                        false,
-                    ),
+                ]);
+                c.type_params = vec![tp("E")];
+                c.generic_interfaces = vec![gcls("java.util.List", vec![TypeArgument::Exact(tv("E"))])];
+                c
+            },
+            {
+                let mut c = cls("java.util.Map", None, vec![], true, false, true, true, false, vec![], vec![
+                    mg("get", vec!["java.lang.Object"], vec![gcls("java.lang.Object", vec![])], "java.lang.Object", Some(tv("V")), false),
+                    mg("put", vec!["java.lang.Object", "java.lang.Object"], vec![tv("K"), tv("V")], "java.lang.Object", Some(tv("V")), false),
                     m("containsKey", vec!["java.lang.Object"], "boolean", false),
                     m("size", vec![], "int", false),
-                ],
-            ),
+                ]);
+                c.type_params = vec![tp("K"), tp("V")];
+                c
+            },
         ];
 
         for c in core {
@@ -934,8 +844,11 @@ fn cls(
         fqn: fqn.to_string(),
         simple_name,
         package,
+        type_params: Vec::new(),
         super_class: super_class.map(|s| s.to_string()),
+        generic_super_class: None,
         interfaces: interfaces.into_iter().map(|s| s.to_string()).collect(),
+        generic_interfaces: Vec::new(),
         is_public,
         is_final,
         is_abstract,
@@ -950,6 +863,7 @@ fn f(name: &str, type_name: &str, is_static: bool) -> ClassFieldInfo {
     ClassFieldInfo {
         name: name.to_string(),
         type_name: type_name.to_string(),
+        generic_type: None,
         descriptor: String::new(),
         is_public: true,
         is_protected: false,
@@ -961,12 +875,61 @@ fn f(name: &str, type_name: &str, is_static: bool) -> ClassFieldInfo {
 fn m(name: &str, params: Vec<&str>, ret: &str, is_static: bool) -> ClassMethodInfo {
     ClassMethodInfo {
         name: name.to_string(),
+        type_params: Vec::new(),
         param_types: params.into_iter().map(|s| s.to_string()).collect(),
+        generic_param_types: Vec::new(),
         return_type: ret.to_string(),
+        generic_return_type: None,
         descriptor: String::new(),
         is_public: true,
         is_protected: false,
         is_private: false,
         is_static,
+    }
+}
+
+fn mg(
+    name: &str,
+    params: Vec<&str>,
+    generic_params: Vec<GenericType>,
+    ret: &str,
+    generic_ret: Option<GenericType>,
+    is_static: bool,
+) -> ClassMethodInfo {
+    ClassMethodInfo {
+        name: name.to_string(),
+        type_params: Vec::new(),
+        param_types: params.into_iter().map(|s| s.to_string()).collect(),
+        generic_param_types: generic_params,
+        return_type: ret.to_string(),
+        generic_return_type: generic_ret,
+        descriptor: String::new(),
+        is_public: true,
+        is_protected: false,
+        is_private: false,
+        is_static,
+    }
+}
+
+fn tp(name: &str) -> TypeParamDecl {
+    TypeParamDecl {
+        name: name.to_string(),
+        bounds: Vec::new(),
+    }
+}
+
+fn tv(name: &str) -> GenericType {
+    GenericType::TypeVariable(name.to_string())
+}
+
+fn prim(name: &str) -> GenericType {
+    GenericType::Primitive(name.to_string())
+}
+
+fn gcls(fqn: &str, type_args: Vec<TypeArgument>) -> GenericType {
+    GenericType::Class {
+        fqn: fqn.to_string(),
+        type_args,
+        outer: None,
     }
 }

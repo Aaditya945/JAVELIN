@@ -260,9 +260,7 @@ fn is_legacy_jdk8_layout(home: &Path) -> bool {
 }
 
 /// Discovers the best matching modular JDK 9+ installation for the workspace.
-pub fn discover_jdk_with_status(
-    config: &JdkConfig,
-) -> (Option<JdkInstallation>, JdkDiscoveryStatus) {
+pub fn discover_jdk_with_status(config: &JdkConfig) -> (Option<JdkInstallation>, JdkDiscoveryStatus) {
     let target_version = detect_project_java_version(&config.workspace_roots);
 
     if let Some(ref explicit) = config.explicit_home {
@@ -360,7 +358,13 @@ pub fn validate_jdk_home(home: &Path) -> Option<JdkInstallation> {
     let jmods_dir = if jmods_candidate.is_dir()
         && std::fs::read_dir(&jmods_candidate)
             .ok()
-            .map(|mut rd| rd.any(|e| e.ok().map(|f| is_jmod_path(&f.path())).unwrap_or(false)))
+            .map(|mut rd| {
+                rd.any(|e| {
+                    e.ok()
+                        .map(|f| is_jmod_path(&f.path()))
+                        .unwrap_or(false)
+                })
+            })
             .unwrap_or(false)
     {
         Some(jmods_candidate)
@@ -612,7 +616,11 @@ impl OffsetReader {
         let mut file = File::open(path)?;
         let mut magic = [0u8; 4];
         let n = file.read(&mut magic)?;
-        let base_offset = if n >= 2 && &magic[..2] == b"JM" { 4 } else { 0 };
+        let base_offset = if n >= 2 && &magic[..2] == b"JM" {
+            4
+        } else {
+            0
+        };
         file.seek(SeekFrom::Start(base_offset))?;
         Ok(Self { file, base_offset })
     }
@@ -936,8 +944,7 @@ fn index_jimage_file(
                 continue;
             }
             let mut rh = [0u8; JIMAGE_COMPRESSED_HEADER_SIZE];
-            if file.seek(SeekFrom::Start(abs_offset)).is_err() || file.read_exact(&mut rh).is_err()
-            {
+            if file.seek(SeekFrom::Start(abs_offset)).is_err() || file.read_exact(&mut rh).is_err() {
                 diag.malformed_entries += 1;
                 continue;
             }
@@ -964,9 +971,7 @@ fn index_jimage_file(
             }
             // OpenJDK CompressedResourceHeader uses 0xFFFF_FFFF (-1) as the sentinel for
             // absent optional decompressor configuration, and 0 for empty string offset.
-            if content_off != u32::MAX as usize
-                && content_off != 0
-                && get_str(content_off).is_none()
+            if content_off != u32::MAX as usize && content_off != 0 && get_str(content_off).is_none()
             {
                 diag.malformed_entries += 1;
                 continue;
@@ -1062,8 +1067,7 @@ fn read_raw_jimage_bytes(loc: &JdkClassLocation) -> Result<Vec<u8>, JimageLoadEr
             uncompressed_size,
             ..
         } => {
-            if *compressed_size > MAX_CLASS_ENTRY_BYTES
-                || *uncompressed_size > MAX_CLASS_ENTRY_BYTES
+            if *compressed_size > MAX_CLASS_ENTRY_BYTES || *uncompressed_size > MAX_CLASS_ENTRY_BYTES
             {
                 return Err(JimageLoadError::SizeLimitExceeded);
             }
@@ -1097,9 +1101,9 @@ fn read_raw_jimage_bytes(loc: &JdkClassLocation) -> Result<Vec<u8>, JimageLoadEr
             }
             Ok(buf)
         }
-        JdkClassLocation::JimageUnsupported { decompressor } => Err(
-            JimageLoadError::UnsupportedCompression(decompressor.clone()),
-        ),
+        JdkClassLocation::JimageUnsupported { decompressor } => {
+            Err(JimageLoadError::UnsupportedCompression(decompressor.clone()))
+        }
         JdkClassLocation::Jmod { .. } => Err(JimageLoadError::MalformedHeader),
     }
 }
@@ -1111,8 +1115,7 @@ fn load_jdk_class_entry(loc: &JdkClassLocation) -> Result<ClasspathEntry, Jimage
             entry_name,
             module,
         } => {
-            let reader =
-                OffsetReader::open_jmod(jmod_path).map_err(|_| JimageLoadError::IoError)?;
+            let reader = OffsetReader::open_jmod(jmod_path).map_err(|_| JimageLoadError::IoError)?;
             let mut archive = ZipArchive::new(reader).map_err(|_| JimageLoadError::IoError)?;
             let entry = archive
                 .by_name(entry_name)
@@ -1144,8 +1147,8 @@ fn load_jdk_class_entry(loc: &JdkClassLocation) -> Result<ClasspathEntry, Jimage
                 },
             })
         }
-        JdkClassLocation::JimageUnsupported { decompressor } => Err(
-            JimageLoadError::UnsupportedCompression(decompressor.clone()),
-        ),
+        JdkClassLocation::JimageUnsupported { decompressor } => {
+            Err(JimageLoadError::UnsupportedCompression(decompressor.clone()))
+        }
     }
 }

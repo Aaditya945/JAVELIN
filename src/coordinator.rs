@@ -248,13 +248,14 @@ impl DocumentCoordinator {
                                         let disk_state = disk_text.and_then(|text| {
                                             let tree = parse_java(&text, None)?;
                                             let idx = LineIndex::new(&text);
-                                            let model = Arc::new(build_file_symbol_model(
-                                                &tree, &text, &idx,
-                                            ));
+                                            let model =
+                                                Arc::new(build_file_symbol_model(&tree, &text, &idx));
                                             Some((text, model))
                                         });
                                         idx_ref.commit_close_and_restore_disk(
-                                            &vfs_ref, &u, disk_state,
+                                            &vfs_ref,
+                                            &u,
+                                            disk_state,
                                         );
                                     })
                                     .await;

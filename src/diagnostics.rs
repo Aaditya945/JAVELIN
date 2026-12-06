@@ -15,8 +15,7 @@ pub fn collect_syntax_diagnostics(
 
 fn walk_errors(node: Node, source: &str, line_index: &LineIndex, out: &mut Vec<Diagnostic>) {
     if node.is_missing() {
-        let range =
-            line_index.node_to_lsp_range(source, node.start_position(), node.end_position());
+        let range = line_index.node_to_lsp_range(source, node.start_position(), node.end_position());
         let expected = node.kind();
         out.push(Diagnostic {
             range,
@@ -29,8 +28,7 @@ fn walk_errors(node: Node, source: &str, line_index: &LineIndex, out: &mut Vec<D
     }
 
     if node.is_error() {
-        let range =
-            line_index.node_to_lsp_range(source, node.start_position(), node.end_position());
+        let range = line_index.node_to_lsp_range(source, node.start_position(), node.end_position());
         let snippet = node
             .utf8_text(source.as_bytes())
             .unwrap_or("")

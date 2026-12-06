@@ -1,9 +1,9 @@
-use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+use serde_json::{json, Value};
 
 struct ChildGuard(Option<Child>);
 
@@ -140,10 +140,7 @@ fn lsp_stdio_full_lifecycle_and_reopen_e2e() {
     );
 
     // 2. Initialized
-    send_msg(
-        &mut stdin,
-        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
-    );
+    send_msg(&mut stdin, &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
 
     // 3. Open document with syntax error
     let uri = "file:///E2ETest.java";
@@ -165,10 +162,7 @@ fn lsp_stdio_full_lifecycle_and_reopen_e2e() {
 
     // 4. Receive syntax error diagnostics for v1
     let diag1 = wait_for_diagnostics(&rx, uri, 1);
-    assert!(!diag1["params"]["diagnostics"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert!(!diag1["params"]["diagnostics"].as_array().unwrap().is_empty());
 
     // 5. Apply non-commutative incremental edits:
     // v2: fix `int x = ;` -> `int x = 1;`
@@ -279,7 +273,10 @@ fn lsp_stdio_full_lifecycle_and_reopen_e2e() {
     );
     let sym_reopen = read_until_id(&rx, 4);
     assert_eq!(sym_reopen["result"][0]["name"], "ReopenedDoc");
-    assert_eq!(sym_reopen["result"][0]["children"][0]["name"], "freshField");
+    assert_eq!(
+        sym_reopen["result"][0]["children"][0]["name"],
+        "freshField"
+    );
 
     // 11. Shutdown + 12. Exit
     send_msg(
@@ -329,9 +326,7 @@ fn lsp_stdio_m2_full_lifecycle_rename_delete_and_folders_e2e() {
 
     let ws1_uri = Url::from_directory_path(&ws1).unwrap().to_string();
     let ws2_uri = Url::from_directory_path(&ws2).unwrap().to_string();
-    let target_uri =
-        kynora_java_engine::vfs::normalize_uri(&Url::from_file_path(&target_path).unwrap())
-            .to_string();
+    let target_uri = kynora_java_engine::vfs::normalize_uri(&Url::from_file_path(&target_path).unwrap()).to_string();
     let caller_uri = Url::from_file_path(&caller_path).unwrap().to_string();
 
     let bin = env!("CARGO_BIN_EXE_kynora-java-lsp");
@@ -378,10 +373,7 @@ fn lsp_stdio_m2_full_lifecycle_rename_delete_and_folders_e2e() {
         }),
     );
     let def_unopened = read_until_id(&rx, 2);
-    assert_eq!(
-        def_unopened["result"]["uri"].as_str(),
-        Some(target_uri.as_str())
-    );
+    assert_eq!(def_unopened["result"]["uri"].as_str(), Some(target_uri.as_str()));
 
     send_msg(
         &mut stdin,

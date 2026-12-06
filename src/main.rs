@@ -165,7 +165,7 @@ impl LanguageServer for KynoraBackend {
         let jdk_handle = workspace::reevaluate_workspace_jdk(
             roots.clone(),
             explicit_home,
-            Arc::clone(&self.classpath),
+            Arc::clone(&self.classpath)
         );
         let mut handles = vec![jdk_handle];
         if !roots.is_empty() {
@@ -263,7 +263,7 @@ impl LanguageServer for KynoraBackend {
         let jdk_handle = workspace::reevaluate_workspace_jdk(
             updated_roots,
             explicit_home,
-            Arc::clone(&self.classpath),
+            Arc::clone(&self.classpath)
         );
         self.indexing_handles.lock().await.push(jdk_handle);
     }
@@ -352,10 +352,7 @@ impl LanguageServer for KynoraBackend {
         Ok(syms.map(DocumentSymbolResponse::Nested))
     }
 
-    async fn symbol(
-        &self,
-        params: WorkspaceSymbolParams,
-    ) -> Result<Option<Vec<SymbolInformation>>> {
+    async fn symbol(&self, params: WorkspaceSymbolParams) -> Result<Option<Vec<SymbolInformation>>> {
         self.await_pending_indexing().await;
         let index = self.coordinator.index();
         let query = params.query;

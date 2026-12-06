@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 use tower_lsp::lsp_types::{CompletionItem, CompletionItemKind, Position};
 use tree_sitter::{Node, Tree};
 
+use crate::classfile::GenericType;
 use crate::classpath::{ClasspathIndex, ReceiverKind};
 use crate::index::SymbolIndex;
 use crate::line_index::LineIndex;
@@ -236,8 +237,7 @@ fn resolve_type_cross_index(
                 let in_proj = symbol_index.has_project_type_fqn(&candidate);
                 let in_cp = classpath.has_class(&candidate);
                 if in_proj || in_cp {
-                    if let Some(existing) =
-                        wildcard_matches.iter_mut().find(|(f, _)| *f == candidate)
+                    if let Some(existing) = wildcard_matches.iter_mut().find(|(f, _)| *f == candidate)
                     {
                         existing.1 |= in_proj;
                     } else {
@@ -337,11 +337,21 @@ fn collect_merged_project_members(
             let (ext_fields, ext_methods) = classpath.collect_inherited_members(&cp_fqn, rk);
             for f in ext_fields {
                 if seen_fields.insert(f.name.clone()) {
-                    let short_ty = f.type_name.rsplit('.').next().unwrap_or(&f.type_name);
+                    let short_ty = f
+                        .generic_type
+                        .as_ref()
+                        .map(GenericType::short_name)
+                        .unwrap_or_else(|| {
+                            f.type_name
+                                .rsplit('.')
+                                .next()
+                                .unwrap_or(&f.type_name)
+                                .to_string()
+                        });
                     out.push(MergedMember {
                         name: f.name,
                         kind: CompletionItemKind::FIELD,
-                        detail: short_ty.to_string(),
+                        detail: short_ty,
                         value_type: Some(f.type_name),
                         declaring_package: None,
                         declaring_imports: Vec::new(),
@@ -355,11 +365,37 @@ fn collect_merged_project_members(
                     .map(|p| p.rsplit('.').next().unwrap_or(p.as_str()).to_string())
                     .collect();
                 if seen_methods.insert((m.name.clone(), norm_params.clone())) {
-                    let short_ret = m.return_type.rsplit('.').next().unwrap_or(&m.return_type);
+                    let display_params: Vec<String> = if m.generic_param_types.len()
+                        == m.param_types.len()
+                        && !m.generic_param_types.is_empty()
+                    {
+                        m.generic_param_types
+                            .iter()
+                            .map(GenericType::short_name)
+                            .collect()
+                    } else {
+                        norm_params
+                    };
+                    let short_ret = m
+                        .generic_return_type
+                        .as_ref()
+                        .map(GenericType::short_name)
+                        .unwrap_or_else(|| {
+                            m.return_type
+                                .rsplit('.')
+                                .next()
+                                .unwrap_or(&m.return_type)
+                                .to_string()
+                        });
                     out.push(MergedMember {
                         name: m.name.clone(),
                         kind: CompletionItemKind::METHOD,
-                        detail: format!("{}({}) -> {}", m.name, norm_params.join(", "), short_ret),
+                        detail: format!(
+                            "{}({}) -> {}",
+                            m.name,
+                            display_params.join(", "),
+                            short_ret
+                        ),
                         value_type: Some(m.return_type),
                         declaring_package: None,
                         declaring_imports: Vec::new(),
@@ -434,7 +470,8 @@ fn resolve_chain_completions(
                 let ty = if let Some(f) = fields.into_iter().find(|f| f.name == *member) {
                     f.type_name
                 } else {
-                    methods.into_iter().find(|m| m.name == *member)?.return_type
+                    let m = methods.into_iter().find(|m| m.name == *member)?;
+                    m.return_type
                 };
                 (ty, None, Vec::new())
             }
