@@ -243,10 +243,7 @@ fn jdk_version_parsing_maven_gradle_and_invalid_installations() {
         workspace_roots: vec![],
     });
     assert!(j8_inst.is_none());
-    assert_eq!(
-        j8_status,
-        JdkDiscoveryStatus::UnsupportedLegacyJdk8(jdk8_dir)
-    );
+    assert_eq!(j8_status, JdkDiscoveryStatus::UnsupportedLegacyJdk8(jdk8_dir));
 
     let _ = fs::remove_dir_all(&base);
 }
@@ -294,31 +291,15 @@ fn jmod_case_insensitive_module_exports_and_exact_lru_eviction() {
             for (name, bytes) in [
                 (
                     "classes/java/lang/String.class",
-                    build_class_bytes(
-                        "java/lang/String",
-                        "java/lang/Object",
-                        &[("trim", "()Ljava/lang/String;", false)],
-                    ),
+                    build_class_bytes("java/lang/String", "java/lang/Object", &[("trim", "()Ljava/lang/String;", false)]),
                 ),
                 (
                     "classes/java/util/Scanner.class",
-                    build_class_bytes(
-                        "java/util/Scanner",
-                        "java/lang/Object",
-                        &[("nextLine", "()Ljava/lang/String;", false)],
-                    ),
+                    build_class_bytes("java/util/Scanner", "java/lang/Object", &[("nextLine", "()Ljava/lang/String;", false)]),
                 ),
                 (
                     "classes/java/util/HashMap.class",
-                    build_class_bytes(
-                        "java/util/HashMap",
-                        "java/lang/Object",
-                        &[(
-                            "put",
-                            "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
-                            false,
-                        )],
-                    ),
+                    build_class_bytes("java/util/HashMap", "java/lang/Object", &[("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false)]),
                 ),
                 (
                     "classes/sun/nio/ch/InternalCh.class",
@@ -405,7 +386,9 @@ fn jmod_case_insensitive_module_exports_and_exact_lru_eviction() {
 
 #[test]
 fn jimage_29_byte_cafefafa_zip_compact_cp_and_malformed_bounds() {
-    use kynora_java_engine::jdk::{JIMAGE_COMPRESSED_HEADER_MAGIC, JIMAGE_COMPRESSED_HEADER_SIZE};
+    use kynora_java_engine::jdk::{
+        JIMAGE_COMPRESSED_HEADER_MAGIC, JIMAGE_COMPRESSED_HEADER_SIZE,
+    };
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -423,11 +406,7 @@ fn jimage_29_byte_cafefafa_zip_compact_cp_and_malformed_bounds() {
     let map_bytes = build_class_bytes(
         "java/util/HashMap",
         "java/lang/Object",
-        &[(
-            "put",
-            "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
-            false,
-        )],
+        &[("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false)],
     );
 
     let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -464,13 +443,7 @@ fn jimage_29_byte_cafefafa_zip_compact_cp_and_malformed_bounds() {
     let off_compact_name = strings.len() as u32;
     strings.extend_from_slice(b"compact-cp\0");
 
-    let build_hdr29 = |magic: u32,
-                       comp_sz: u64,
-                       uncomp_sz: u64,
-                       decomp_off: u32,
-                       content_off: u32,
-                       term: u8,
-                       be: bool| {
+    let build_hdr29 = |magic: u32, comp_sz: u64, uncomp_sz: u64, decomp_off: u32, content_off: u32, term: u8, be: bool| {
         let mut h = Vec::with_capacity(JIMAGE_COMPRESSED_HEADER_SIZE);
         if be {
             h.extend_from_slice(&magic.to_be_bytes());
@@ -518,38 +491,13 @@ fn jimage_29_byte_cafefafa_zip_compact_cp_and_malformed_bounds() {
     let mut bad_magic_res = build_hdr29(0xCAFE_FEED, 4, 16, off_zip_name, 0, 1, true);
     bad_magic_res.extend_from_slice(&[1, 2, 3, 4]);
     let trunc_res = vec![0xCA, 0xFE, 0xFA, 0xFA, 0, 0]; // < 29 bytes
-    let mut bad_decomp_res =
-        build_hdr29(JIMAGE_COMPRESSED_HEADER_MAGIC, 4, 16, 999_999, 0, 1, true);
+    let mut bad_decomp_res = build_hdr29(JIMAGE_COMPRESSED_HEADER_MAGIC, 4, 16, 999_999, 0, 1, true);
     bad_decomp_res.extend_from_slice(&[1, 2, 3, 4]);
-    let mut bad_content_res = build_hdr29(
-        JIMAGE_COMPRESSED_HEADER_MAGIC,
-        4,
-        16,
-        off_zip_name,
-        999_999,
-        1,
-        true,
-    );
+    let mut bad_content_res = build_hdr29(JIMAGE_COMPRESSED_HEADER_MAGIC, 4, 16, off_zip_name, 999_999, 1, true);
     bad_content_res.extend_from_slice(&[1, 2, 3, 4]);
-    let mut bad_compsize_res = build_hdr29(
-        JIMAGE_COMPRESSED_HEADER_MAGIC,
-        5000,
-        16,
-        off_zip_name,
-        0,
-        1,
-        true,
-    );
+    let mut bad_compsize_res = build_hdr29(JIMAGE_COMPRESSED_HEADER_MAGIC, 5000, 16, off_zip_name, 0, 1, true);
     bad_compsize_res.extend_from_slice(&[1, 2, 3, 4]);
-    let mut big_uncomp_res = build_hdr29(
-        JIMAGE_COMPRESSED_HEADER_MAGIC,
-        4,
-        64 * 1024 * 1024,
-        off_zip_name,
-        0,
-        1,
-        true,
-    );
+    let mut big_uncomp_res = build_hdr29(JIMAGE_COMPRESSED_HEADER_MAGIC, 4, 64 * 1024 * 1024, off_zip_name, 0, 1, true);
     big_uncomp_res.extend_from_slice(&[1, 2, 3, 4]);
 
     let mut data_blob = Vec::new();
@@ -574,19 +522,18 @@ fn jimage_29_byte_cafefafa_zip_compact_cp_and_malformed_bounds() {
         buf.push((kind << 3) | 3);
         buf.extend_from_slice(&(val as u32).to_be_bytes());
     };
-    let push_entry =
-        |buf: &mut Vec<u8>, base_off: u64, off: u64, comp_len: u64, uncomp_len: u64| {
-            push_attr(buf, 1, off_mod);
-            push_attr(buf, 2, off_parent);
-            push_attr(buf, 3, base_off);
-            push_attr(buf, 4, off_ext);
-            push_attr(buf, 5, off);
-            if comp_len > 0 {
-                push_attr(buf, 6, comp_len);
-            }
-            push_attr(buf, 7, uncomp_len);
-            buf.push(0);
-        };
+    let push_entry = |buf: &mut Vec<u8>, base_off: u64, off: u64, comp_len: u64, uncomp_len: u64| {
+        push_attr(buf, 1, off_mod);
+        push_attr(buf, 2, off_parent);
+        push_attr(buf, 3, base_off);
+        push_attr(buf, 4, off_ext);
+        push_attr(buf, 5, off);
+        if comp_len > 0 {
+            push_attr(buf, 6, comp_len);
+        }
+        push_attr(buf, 7, uncomp_len);
+        buf.push(0);
+    };
 
     push_entry(&mut locs, off_scan, o_scan, 0, l_scan);
     push_entry(&mut locs, off_map, o_zip, l_zip, map_bytes.len() as u64);
@@ -625,17 +572,12 @@ fn jimage_29_byte_cafefafa_zip_compact_cp_and_malformed_bounds() {
     assert_eq!(jdk.jimage_diagnostics.malformed_entries, 6);
 
     let scan = jdk.try_load_class("java.util.Scanner").unwrap().unwrap();
-    assert_eq!(
-        scan.origin,
-        ClassOrigin::Jdk {
-            module: "java.base".into()
-        }
-    );
+    assert_eq!(scan.origin, ClassOrigin::Jdk { module: "java.base".into() });
     let map = jdk.try_load_class("java.util.HashMap").unwrap().unwrap();
     assert!(map.class.methods.iter().any(|m| m.name == "put"));
     assert_eq!(
-        jdk.try_load_class("java.util.CompactCls").err(),
-        Some(JimageLoadError::UnsupportedCompression("compact-cp".into()))
+        jdk.try_load_class("java.util.CompactCls"),
+        Err(JimageLoadError::UnsupportedCompression("compact-cp".into()))
     );
     assert!(!jdk.contains_class("java.util.BadMagic"));
     assert!(!jdk.contains_class("java.util.TruncHdr"));
@@ -656,13 +598,7 @@ fn jimage_29_byte_cafefafa_zip_compact_cp_and_malformed_bounds() {
     );
     zip_res_le.extend_from_slice(&compressed_payload);
     let mut locs_le = Vec::new();
-    push_entry(
-        &mut locs_le,
-        off_map,
-        0,
-        zip_res_le.len() as u64,
-        map_bytes.len() as u64,
-    );
+    push_entry(&mut locs_le, off_map, 0, zip_res_le.len() as u64, map_bytes.len() as u64);
     {
         let mut f = File::create(&modules_path).unwrap();
         f.write_all(&0xCAFE_DADAu32.to_le_bytes()).unwrap();
@@ -682,19 +618,16 @@ fn jimage_29_byte_cafefafa_zip_compact_cp_and_malformed_bounds() {
     })
     .unwrap();
     let jdk_le = JdkIndex::from_installation(inst_le);
-    assert!(jdk_le
-        .try_load_class("java.util.HashMap")
-        .unwrap()
-        .is_some());
+    assert!(jdk_le.try_load_class("java.util.HashMap").unwrap().is_some());
 
     let _ = fs::remove_dir_all(&jdk_home);
 }
 
 #[tokio::test]
 async fn workspace_folder_jdk_reevaluation_and_stale_cache_isolation() {
+    use std::collections::HashMap;
     use kynora_java_engine::jdk::JdkClassLocation;
     use kynora_java_engine::workspace::{reevaluate_workspace_jdk, spawn_jdk_indexing_tracked};
-    use std::collections::HashMap;
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -707,18 +640,10 @@ async fn workspace_folder_jdk_reevaluation_and_stale_cache_isolation() {
     fs::create_dir_all(&r17).unwrap();
     fs::create_dir_all(&r21).unwrap();
     fs::create_dir_all(jdk_home.join("jmods")).unwrap();
-    fs::write(
-        r17.join(".java-version"),
-        "17
-",
-    )
-    .unwrap();
-    fs::write(
-        r21.join(".java-version"),
-        "21
-",
-    )
-    .unwrap();
+    fs::write(r17.join(".java-version"), "17
+").unwrap();
+    fs::write(r21.join(".java-version"), "21
+").unwrap();
     fs::write(jdk_home.join("release"), "JAVA_VERSION=\"17.0.10\"\n").unwrap();
 
     // Minimal jmod
@@ -727,11 +652,8 @@ async fn workspace_folder_jdk_reevaluation_and_stale_cache_isolation() {
         let mut zb = std::io::Cursor::new(Vec::new());
         {
             let mut zw = ZipWriter::new(&mut zb);
-            zw.start_file(
-                "classes/java/util/Scanner.class",
-                SimpleFileOptions::default(),
-            )
-            .unwrap();
+            zw.start_file("classes/java/util/Scanner.class", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(&build_class_bytes(
                 "java/util/Scanner",
                 "java/lang/Object",
@@ -748,7 +670,11 @@ async fn workspace_folder_jdk_reevaluation_and_stale_cache_isolation() {
     let cp = Arc::new(ClasspathIndex::new_with_fallback_jdk());
 
     // 1. Startup with one root -> attaches JDK
-    let h1 = reevaluate_workspace_jdk(vec![r17.clone()], Some(jdk_home.clone()), Arc::clone(&cp));
+    let h1 = reevaluate_workspace_jdk(
+        vec![r17.clone()],
+        Some(jdk_home.clone()),
+        Arc::clone(&cp)
+    );
     assert!(h1.wait().await >= 1);
     assert!(cp.jdk_index().is_some());
 
@@ -784,19 +710,11 @@ async fn workspace_folder_jdk_reevaluation_and_stale_cache_isolation() {
             module: "java.base".into(),
         },
     );
-    let jdk_a = Arc::new(JdkIndex::from_locations_for_test(
-        jdk_home.clone(),
-        locs_a,
-        8,
-    ));
+    let jdk_a = Arc::new(JdkIndex::from_locations_for_test(jdk_home.clone(), locs_a, 8));
     cp.attach_jdk(jdk_a);
     assert!(cp.has_class("com.jdka.OnlyA"));
 
-    let jdk_b = Arc::new(JdkIndex::from_locations_for_test(
-        jdk_home.clone(),
-        HashMap::new(),
-        8,
-    ));
+    let jdk_b = Arc::new(JdkIndex::from_locations_for_test(jdk_home.clone(), HashMap::new(), 8));
     cp.attach_jdk(jdk_b);
     assert!(!cp.has_class("com.jdka.OnlyA"));
 
@@ -854,54 +772,34 @@ fn real_jdk_host_smoke_test_if_installed() {
             .unwrap()
             .encode_utf16()
             .count() as u32;
-        context_completions(
-            Some(&t),
-            code,
-            &li,
-            &m,
-            &sym_idx,
-            &cp,
-            Position::new(line, col),
-        )
+        context_completions(Some(&t), code, &li, &m, &sym_idx, &cp, Position::new(line, col))
     };
 
-    assert!(run_case(
-        "import java.util.Scanner;\nclass T { void f() {\nScanner sc;\nsc.\n}}",
-        3
-    )
-    .iter()
-    .any(|i| i.label == "nextLine"));
-    assert!(run_case(
-        "import java.util.HashMap;\nclass T { void f() {\nHashMap m;\nm.\n}}",
-        3
-    )
-    .iter()
-    .any(|i| i.label == "put"));
+    assert!(run_case("import java.util.Scanner;\nclass T { void f() {\nScanner sc;\nsc.\n}}", 3)
+        .iter()
+        .any(|i| i.label == "nextLine"));
+    assert!(run_case("import java.util.HashMap;\nclass T { void f() {\nHashMap m;\nm.\n}}", 3)
+        .iter()
+        .any(|i| i.label == "put"));
     assert!(run_case("class T { void f() {\nMath.\n}}", 1)
         .iter()
         .any(|i| i.label == "abs"));
-    assert!(run_case(
-        "import java.time.LocalDate;\nclass T { void f() {\nLocalDate.\n}}",
-        2
-    )
-    .iter()
-    .any(|i| i.label == "now"));
-    assert!(run_case(
-        "import java.nio.file.Files;\nclass T { void f() {\nFiles.\n}}",
-        2
-    )
-    .iter()
-    .any(|i| i.label == "exists"));
+    assert!(run_case("import java.time.LocalDate;\nclass T { void f() {\nLocalDate.\n}}", 2)
+        .iter()
+        .any(|i| i.label == "now"));
+    assert!(run_case("import java.nio.file.Files;\nclass T { void f() {\nFiles.\n}}", 2)
+        .iter()
+        .any(|i| i.label == "exists"));
 
     assert!(cp.hover_for_type("java.util.Scanner").is_some());
 }
 
 #[test]
 fn jimage_decompression_size_mismatch_truncated_corrupt_and_trailing_rejected() {
+    use std::collections::HashMap;
     use kynora_java_engine::jdk::{
         JdkClassLocation, JIMAGE_COMPRESSED_HEADER_MAGIC, JIMAGE_COMPRESSED_HEADER_SIZE,
     };
-    use std::collections::HashMap;
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -914,11 +812,7 @@ fn jimage_decompression_size_mismatch_truncated_corrupt_and_trailing_rejected() 
     let cls_bytes = build_class_bytes(
         "java/util/HashMap",
         "java/lang/Object",
-        &[(
-            "put",
-            "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
-            false,
-        )],
+        &[("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false)],
     );
     let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
     enc.write_all(&cls_bytes).unwrap();
@@ -961,11 +855,7 @@ fn jimage_decompression_size_mismatch_truncated_corrupt_and_trailing_rejected() 
     fs::write(&img_path, &blob).unwrap();
 
     let mut locs = HashMap::new();
-    let add_loc = |map: &mut HashMap<String, JdkClassLocation>,
-                   name: &str,
-                   off: u64,
-                   csz: usize,
-                   usz: usize| {
+    let add_loc = |map: &mut HashMap<String, JdkClassLocation>, name: &str, off: u64, csz: usize, usz: usize| {
         map.insert(
             name.to_string(),
             JdkClassLocation::JimageCompressedZip {
@@ -978,74 +868,17 @@ fn jimage_decompression_size_mismatch_truncated_corrupt_and_trailing_rejected() 
         );
     };
 
-    add_loc(
-        &mut locs,
-        "edge.Valid",
-        off_valid,
-        valid_zip.len(),
-        cls_bytes.len(),
-    );
-    add_loc(
-        &mut locs,
-        "edge.SmallerDeclared",
-        off_valid,
-        valid_zip.len(),
-        cls_bytes.len() - 5,
-    );
-    add_loc(
-        &mut locs,
-        "edge.LargerDeclared",
-        off_valid,
-        valid_zip.len(),
-        cls_bytes.len() + 10,
-    );
-    add_loc(
-        &mut locs,
-        "edge.Truncated",
-        off_trunc,
-        trunc_len,
-        cls_bytes.len(),
-    );
-    add_loc(
-        &mut locs,
-        "edge.BadChecksum",
-        off_bad_cksum,
-        bad_cksum_zip.len(),
-        cls_bytes.len(),
-    );
-    add_loc(
-        &mut locs,
-        "edge.Trail4",
-        off_trail4,
-        trail4_zip.len(),
-        cls_bytes.len(),
-    );
-    add_loc(
-        &mut locs,
-        "edge.TrailSmall",
-        off_trail_small,
-        trail_small_zip.len(),
-        cls_bytes.len(),
-    );
-    add_loc(
-        &mut locs,
-        "edge.TrailLarge",
-        off_trail_large,
-        trail_large_zip.len(),
-        cls_bytes.len(),
-    );
-    add_loc(
-        &mut locs,
-        "edge.ConcatStreams",
-        off_concat,
-        concat_zip.len(),
-        cls_bytes.len(),
-    );
+    add_loc(&mut locs, "edge.Valid", off_valid, valid_zip.len(), cls_bytes.len());
+    add_loc(&mut locs, "edge.SmallerDeclared", off_valid, valid_zip.len(), cls_bytes.len() - 5);
+    add_loc(&mut locs, "edge.LargerDeclared", off_valid, valid_zip.len(), cls_bytes.len() + 10);
+    add_loc(&mut locs, "edge.Truncated", off_trunc, trunc_len, cls_bytes.len());
+    add_loc(&mut locs, "edge.BadChecksum", off_bad_cksum, bad_cksum_zip.len(), cls_bytes.len());
+    add_loc(&mut locs, "edge.Trail4", off_trail4, trail4_zip.len(), cls_bytes.len());
+    add_loc(&mut locs, "edge.TrailSmall", off_trail_small, trail_small_zip.len(), cls_bytes.len());
+    add_loc(&mut locs, "edge.TrailLarge", off_trail_large, trail_large_zip.len(), cls_bytes.len());
+    add_loc(&mut locs, "edge.ConcatStreams", off_concat, concat_zip.len(), cls_bytes.len());
 
-    let _ = (
-        JIMAGE_COMPRESSED_HEADER_MAGIC,
-        JIMAGE_COMPRESSED_HEADER_SIZE,
-    );
+    let _ = (JIMAGE_COMPRESSED_HEADER_MAGIC, JIMAGE_COMPRESSED_HEADER_SIZE);
     let jdk = JdkIndex::from_locations_for_test(base.clone(), locs, 8);
 
     // Valid resource loads and caches cleanly
@@ -1063,8 +896,8 @@ fn jimage_decompression_size_mismatch_truncated_corrupt_and_trailing_rejected() 
         "edge.ConcatStreams",
     ] {
         assert_eq!(
-            jdk.try_load_class(bad_fqn).err(),
-            Some(JimageLoadError::DecompressFailed),
+            jdk.try_load_class(bad_fqn),
+            Err(JimageLoadError::DecompressFailed),
             "expected DecompressFailed for {bad_fqn}"
         );
     }

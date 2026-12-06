@@ -354,7 +354,8 @@ impl SymbolIndex {
         model: &FileSymbolModel,
         pos: Position,
     ) -> Option<Location> {
-        if let Some(entry) = self.resolve_cross_file(file_id, tree, source, line_index, model, pos)
+        if let Some(entry) =
+            self.resolve_cross_file(file_id, tree, source, line_index, model, pos)
         {
             return Some(Location {
                 uri: entry.uri,
@@ -373,7 +374,8 @@ impl SymbolIndex {
         model: &FileSymbolModel,
         pos: Position,
     ) -> Option<Hover> {
-        if let Some(entry) = self.resolve_cross_file(file_id, tree, source, line_index, model, pos)
+        if let Some(entry) =
+            self.resolve_cross_file(file_id, tree, source, line_index, model, pos)
         {
             return Some(format_hover(&entry.symbol, entry.package.as_deref()));
         }
@@ -538,8 +540,8 @@ impl SymbolIndex {
                         if !is_direct && e.symbol.is_private {
                             continue;
                         }
-                        let is_static =
-                            e.symbol.is_static || e.symbol.kind == SymbolDefKind::EnumConstant;
+                        let is_static = e.symbol.is_static
+                            || e.symbol.kind == SymbolDefKind::EnumConstant;
                         let static_ok = match receiver_kind {
                             ReceiverKind::StaticType => is_static,
                             ReceiverKind::Instance => !is_static,

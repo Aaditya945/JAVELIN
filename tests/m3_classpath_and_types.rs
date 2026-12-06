@@ -15,16 +15,16 @@ use kynora_java_engine::classpath::{
     discover_workspace_jars, is_jar_path, normalize_jar_identity, ClassOrigin, ClasspathIndex,
     ReceiverKind, MAX_CLASS_ENTRY_BYTES,
 };
+use kynora_java_engine::workspace::{
+    process_watched_file_event, spawn_jar_indexing, spawn_jar_indexing_with_gate, JarParseGate,
+    WorkspaceJarManager,
+};
 use kynora_java_engine::completion::context_completions;
 use kynora_java_engine::index::SymbolIndex;
 use kynora_java_engine::line_index::LineIndex;
 use kynora_java_engine::parser::parse_java;
 use kynora_java_engine::scope::build_file_symbol_model;
 use kynora_java_engine::vfs::Vfs;
-use kynora_java_engine::workspace::{
-    process_watched_file_event, spawn_jar_indexing, spawn_jar_indexing_with_gate, JarParseGate,
-    WorkspaceJarManager,
-};
 
 fn build_class_bytes_with_options(
     internal_name: &str,
@@ -113,18 +113,14 @@ fn build_class_bytes_with_options(
 
 #[test]
 fn classfile_handles_malformed_truncated_overflow_and_long_cp() {
-    assert_eq!(
-        parse_class_bytes(b"NOPE"),
-        Err(ClassParseError::InvalidMagic)
-    );
+    assert_eq!(parse_class_bytes(b"NOPE"), Err(ClassParseError::InvalidMagic));
     assert_eq!(
         parse_class_bytes(&[0xCA, 0xFE, 0xBA, 0xBE, 0x00]),
         Err(ClassParseError::Truncated)
     );
 
     // Overflowing attribute length (0xFFFF_FFFF) must return Truncated/Overflow, never panic
-    let mut bad_attr =
-        build_class_bytes_with_options("com/acme/Bad", "java/lang/Object", None, false);
+    let mut bad_attr = build_class_bytes_with_options("com/acme/Bad", "java/lang/Object", None, false);
     // Replace fields[0] attributes_count = 1 with name_idx=1 and length=0xFFFF_FFFF
     let len = bad_attr.len();
     bad_attr.truncate(len - 12); // strip methods + final attrs
@@ -177,18 +173,14 @@ fn jar_indexing_handles_duplicates_multirelease_and_size_limit() {
         // Oversized entry (> MAX_CLASS_ENTRY_BYTES) must be rejected safely
         zip.start_file("com/acme/TooBig.class", SimpleFileOptions::default())
             .unwrap();
-        zip.write_all(&vec![0u8; MAX_CLASS_ENTRY_BYTES + 8])
-            .unwrap();
+        zip.write_all(&vec![0u8; MAX_CLASS_ENTRY_BYTES + 8]).unwrap();
         zip.finish().unwrap();
     }
 
     let cp = ClasspathIndex::new_with_fallback_jdk();
     assert_eq!(cp.index_jar(&jar_path), 1);
     assert_eq!(
-        cp.get_class("com.acme.Greeter")
-            .unwrap()
-            .super_class
-            .as_deref(),
+        cp.get_class("com.acme.Greeter").unwrap().super_class.as_deref(),
         Some("java.lang.Object")
     );
     assert!(cp.get_class("com.acme.FutureOnly").is_none());
@@ -198,10 +190,7 @@ fn jar_indexing_handles_duplicates_multirelease_and_size_limit() {
     let dup = parse_class_bytes(&raw2).unwrap();
     assert!(!cp.insert_class_if_absent(dup, ClassOrigin::Jar(jar_path.clone())));
     assert_eq!(
-        cp.get_class("com.acme.Greeter")
-            .unwrap()
-            .super_class
-            .as_deref(),
+        cp.get_class("com.acme.Greeter").unwrap().super_class.as_deref(),
         Some("java.lang.Object")
     );
 
@@ -217,8 +206,11 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
         fqn: "com.acme.Base".into(),
         simple_name: "Base".into(),
         package: Some("com.acme".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -227,6 +219,7 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
         fields: vec![ClassFieldInfo {
             name: "secret".into(),
             type_name: "int".into(),
+            generic_type: None,
             descriptor: "I".into(),
             is_public: false,
             is_protected: false,
@@ -236,8 +229,11 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
         methods: vec![
             ClassMethodInfo {
                 name: "speak".into(),
+                type_params: Vec::new(),
                 param_types: vec![],
+                generic_param_types: Vec::new(),
                 return_type: "void".into(),
+                generic_return_type: None,
                 descriptor: "()V".into(),
                 is_public: true,
                 is_protected: false,
@@ -246,8 +242,11 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
             },
             ClassMethodInfo {
                 name: "hidden".into(),
+                type_params: Vec::new(),
                 param_types: vec![],
+                generic_param_types: Vec::new(),
                 return_type: "void".into(),
+                generic_return_type: None,
                 descriptor: "()V".into(),
                 is_public: false,
                 is_protected: false,
@@ -260,8 +259,11 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
         fqn: "com.acme.Child".into(),
         simple_name: "Child".into(),
         package: Some("com.acme".into()),
+        type_params: Vec::new(),
         super_class: Some("com.acme.Base".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -270,8 +272,11 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
         fields: vec![],
         methods: vec![ClassMethodInfo {
             name: "speak".into(),
+            type_params: Vec::new(),
             param_types: vec![],
+            generic_param_types: Vec::new(),
             return_type: "void".into(),
+            generic_return_type: None,
             descriptor: "()V".into(),
             is_public: true,
             is_protected: false,
@@ -331,8 +336,11 @@ fn project_source_completion_utf8_safety_and_precedence() {
         fqn: "com.pets.Dog".into(),
         simple_name: "Dog".into(),
         package: Some("com.pets".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -341,6 +349,7 @@ fn project_source_completion_utf8_safety_and_precedence() {
         fields: vec![ClassFieldInfo {
             name: "binaryTag".into(),
             type_name: "int".into(),
+            generic_type: None,
             descriptor: "I".into(),
             is_public: true,
             is_protected: false,
@@ -349,8 +358,11 @@ fn project_source_completion_utf8_safety_and_precedence() {
         }],
         methods: vec![ClassMethodInfo {
             name: "binaryOnlyMethod".into(),
+            type_params: Vec::new(),
             param_types: vec![],
+            generic_param_types: Vec::new(),
             return_type: "void".into(),
+            generic_return_type: None,
             descriptor: "()V".into(),
             is_public: true,
             is_protected: false,
@@ -381,147 +393,42 @@ public class Main {
     let m = build_file_symbol_model(&t, app_src, &li);
 
     // UTF-8 emoji/Hindi before `s.` must not panic
-    let col_s = app_src
-        .lines()
-        .nth(6)
-        .unwrap()
-        .trim_end_matches('}')
-        .trim_end()
-        .encode_utf16()
-        .count() as u32;
-    let s_items = context_completions(
-        Some(&t),
-        app_src,
-        &li,
-        &m,
-        &sym_idx,
-        &cp,
-        Position::new(6, col_s),
-    );
+    let col_s = app_src.lines().nth(6).unwrap().trim_end_matches('}').trim_end().encode_utf16().count() as u32;
+    let s_items = context_completions(Some(&t), app_src, &li, &m, &sym_idx, &cp, Position::new(6, col_s));
     assert!(s_items.iter().any(|i| i.label == "substring"));
 
     // Source-over-binary precedence: `d.` gets source `breed`/`bark` and NOT binary-only members
-    let col_d = app_src
-        .lines()
-        .nth(7)
-        .unwrap()
-        .trim_end_matches('}')
-        .trim_end()
-        .encode_utf16()
-        .count() as u32;
-    let d_items = context_completions(
-        Some(&t),
-        app_src,
-        &li,
-        &m,
-        &sym_idx,
-        &cp,
-        Position::new(7, col_d),
-    );
+    let col_d = app_src.lines().nth(7).unwrap().trim_end_matches('}').trim_end().encode_utf16().count() as u32;
+    let d_items = context_completions(Some(&t), app_src, &li, &m, &sym_idx, &cp, Position::new(7, col_d));
     assert!(d_items.iter().any(|i| i.label == "breed"));
     assert!(d_items.iter().any(|i| i.label == "bark"));
     assert!(!d_items.iter().any(|i| i.label == "binaryTag"));
     assert!(!d_items.iter().any(|i| i.label == "binaryOnlyMethod"));
 
     // Unrelated/unknown receiver falls back safely without bogus members
-    let col_unk = app_src
-        .lines()
-        .nth(8)
-        .unwrap()
-        .trim_end_matches('}')
-        .trim_end()
-        .encode_utf16()
-        .count() as u32;
-    let unk_items = context_completions(
-        Some(&t),
-        app_src,
-        &li,
-        &m,
-        &sym_idx,
-        &cp,
-        Position::new(8, col_unk),
-    );
+    let col_unk = app_src.lines().nth(8).unwrap().trim_end_matches('}').trim_end().encode_utf16().count() as u32;
+    let unk_items = context_completions(Some(&t), app_src, &li, &m, &sym_idx, &cp, Position::new(8, col_unk));
     assert!(!unk_items.iter().any(|i| i.label == "bark"));
 
     // Real context_completions for List, ArrayList, Map
-    let col_list = app_src
-        .lines()
-        .nth(9)
-        .unwrap()
-        .trim_end_matches('}')
-        .trim_end()
-        .encode_utf16()
-        .count() as u32;
-    let list_items = context_completions(
-        Some(&t),
-        app_src,
-        &li,
-        &m,
-        &sym_idx,
-        &cp,
-        Position::new(9, col_list),
-    );
+    let col_list = app_src.lines().nth(9).unwrap().trim_end_matches('}').trim_end().encode_utf16().count() as u32;
+    let list_items = context_completions(Some(&t), app_src, &li, &m, &sym_idx, &cp, Position::new(9, col_list));
     assert!(list_items.iter().any(|i| i.label == "get"));
     assert!(list_items.iter().any(|i| i.label == "size"));
 
-    let col_arr = app_src
-        .lines()
-        .nth(10)
-        .unwrap()
-        .trim_end_matches('}')
-        .trim_end()
-        .encode_utf16()
-        .count() as u32;
-    let arr_items = context_completions(
-        Some(&t),
-        app_src,
-        &li,
-        &m,
-        &sym_idx,
-        &cp,
-        Position::new(10, col_arr),
-    );
+    let col_arr = app_src.lines().nth(10).unwrap().trim_end_matches('}').trim_end().encode_utf16().count() as u32;
+    let arr_items = context_completions(Some(&t), app_src, &li, &m, &sym_idx, &cp, Position::new(10, col_arr));
     assert!(arr_items.iter().any(|i| i.label == "ensureCapacity"));
     assert!(arr_items.iter().any(|i| i.label == "add"));
 
-    let col_map = app_src
-        .lines()
-        .nth(11)
-        .unwrap()
-        .trim_end_matches('}')
-        .trim_end()
-        .encode_utf16()
-        .count() as u32;
-    let map_items = context_completions(
-        Some(&t),
-        app_src,
-        &li,
-        &m,
-        &sym_idx,
-        &cp,
-        Position::new(11, col_map),
-    );
+    let col_map = app_src.lines().nth(11).unwrap().trim_end_matches('}').trim_end().encode_utf16().count() as u32;
+    let map_items = context_completions(Some(&t), app_src, &li, &m, &sym_idx, &cp, Position::new(11, col_map));
     assert!(map_items.iter().any(|i| i.label == "put"));
     assert!(map_items.iter().any(|i| i.label == "containsKey"));
 
     // Chained call `s.trim().` must not panic or return bogus members
-    let col_chain = app_src
-        .lines()
-        .nth(12)
-        .unwrap()
-        .trim_end_matches('}')
-        .trim_end()
-        .encode_utf16()
-        .count() as u32;
-    let chain_items = context_completions(
-        Some(&t),
-        app_src,
-        &li,
-        &m,
-        &sym_idx,
-        &cp,
-        Position::new(12, col_chain),
-    );
+    let col_chain = app_src.lines().nth(12).unwrap().trim_end_matches('}').trim_end().encode_utf16().count() as u32;
+    let chain_items = context_completions(Some(&t), app_src, &li, &m, &sym_idx, &cp, Position::new(12, col_chain));
     assert!(!chain_items.iter().any(|i| i.label == "bark"));
 }
 
@@ -581,15 +488,7 @@ public class Runner {
     let app_m = build_file_symbol_model(&app_t, app_src, &app_li);
 
     // Instance completion `d.`
-    let inst = context_completions(
-        Some(&app_t),
-        app_src,
-        &app_li,
-        &app_m,
-        &sym_idx,
-        &cp,
-        Position::new(5, 10),
-    );
+    let inst = context_completions(Some(&app_t), app_src, &app_li, &app_m, &sym_idx, &cp, Position::new(5, 10));
     assert!(inst.iter().any(|i| i.label == "breed"));
     assert!(inst.iter().any(|i| i.label == "species"));
     assert!(inst.iter().any(|i| i.label == "breathe"));
@@ -600,15 +499,7 @@ public class Runner {
     assert!(!inst.iter().any(|i| i.label == "create"));
 
     // Static type completion `SubDog.`
-    let stat = context_completions(
-        Some(&app_t),
-        app_src,
-        &app_li,
-        &app_m,
-        &sym_idx,
-        &cp,
-        Position::new(6, 15),
-    );
+    let stat = context_completions(Some(&app_t), app_src, &app_li, &app_m, &sym_idx, &cp, Position::new(6, 15));
     assert!(stat.iter().any(|i| i.label == "create"));
     assert!(stat.iter().any(|i| i.label == "staticHelper"));
     assert!(!stat.iter().any(|i| i.label == "breed"));
@@ -633,8 +524,11 @@ fn windows_jar_path_normalization_and_deleted_jar_removal() {
         fqn: "com.win.LibClass".into(),
         simple_name: "LibClass".into(),
         package: Some("com.win".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -653,17 +547,13 @@ fn windows_jar_path_normalization_and_deleted_jar_removal() {
     assert!(cp.get_class("com.win.LibClass").is_none());
 
     // Real JAR on disk: index, delete from disk, then remove_jar with non-existent path
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let jar_path = std::env::temp_dir().join(format!("kynora_del_{nanos}.jar"));
     let raw = build_class_bytes_with_options("com/del/TempJar", "java/lang/Object", None, false);
     {
         let file = File::create(&jar_path).unwrap();
         let mut zip = ZipWriter::new(file);
-        zip.start_file("com/del/TempJar.class", SimpleFileOptions::default())
-            .unwrap();
+        zip.start_file("com/del/TempJar.class", SimpleFileOptions::default()).unwrap();
         zip.write_all(&raw).unwrap();
         zip.finish().unwrap();
     }
@@ -672,21 +562,14 @@ fn windows_jar_path_normalization_and_deleted_jar_removal() {
 
     // Delete file BEFORE remove_jar (simulates LSP DELETED watcher event)
     fs::remove_file(&jar_path).unwrap();
-    let dot_variant = jar_path
-        .parent()
-        .unwrap()
-        .join(".")
-        .join(jar_path.file_name().unwrap());
+    let dot_variant = jar_path.parent().unwrap().join(".").join(jar_path.file_name().unwrap());
     cp.remove_jar(&dot_variant);
     assert!(cp.get_class("com.del.TempJar").is_none());
 }
 
 #[test]
 fn jar_update_reindexes_new_classes_after_replacement() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let jar_path = std::env::temp_dir().join(format!("kynora_upd_{nanos}.jar"));
     let raw_v1 = build_class_bytes_with_options("com/upd/V1Only", "java/lang/Object", None, false);
     let raw_v2 = build_class_bytes_with_options("com/upd/V2Only", "java/lang/Object", None, false);
@@ -694,8 +577,7 @@ fn jar_update_reindexes_new_classes_after_replacement() {
     {
         let file = File::create(&jar_path).unwrap();
         let mut zip = ZipWriter::new(file);
-        zip.start_file("com/upd/V1Only.class", SimpleFileOptions::default())
-            .unwrap();
+        zip.start_file("com/upd/V1Only.class", SimpleFileOptions::default()).unwrap();
         zip.write_all(&raw_v1).unwrap();
         zip.finish().unwrap();
     }
@@ -710,8 +592,7 @@ fn jar_update_reindexes_new_classes_after_replacement() {
     {
         let file = File::create(&jar_path).unwrap();
         let mut zip = ZipWriter::new(file);
-        zip.start_file("com/upd/V2Only.class", SimpleFileOptions::default())
-            .unwrap();
+        zip.start_file("com/upd/V2Only.class", SimpleFileOptions::default()).unwrap();
         zip.write_all(&raw_v2).unwrap();
         zip.finish().unwrap();
     }
@@ -724,10 +605,7 @@ fn jar_update_reindexes_new_classes_after_replacement() {
 
 #[tokio::test]
 async fn workspace_folder_removal_shared_jar_and_race_safety() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let base = std::env::temp_dir().join(format!("kynora_multiroot_{nanos}"));
     let root_a = base.join("root_a");
     let root_b = base.join("root_b");
@@ -752,8 +630,7 @@ async fn workspace_folder_removal_shared_jar_and_race_safety() {
         let raw = build_class_bytes_with_options(cls_name, "java/lang/Object", None, false);
         let file = File::create(jp).unwrap();
         let mut zip = ZipWriter::new(file);
-        zip.start_file(format!("{cls_name}.class"), SimpleFileOptions::default())
-            .unwrap();
+        zip.start_file(format!("{cls_name}.class"), SimpleFileOptions::default()).unwrap();
         zip.write_all(&raw).unwrap();
         zip.finish().unwrap();
     }
@@ -764,11 +641,7 @@ async fn workspace_folder_removal_shared_jar_and_race_safety() {
     let cp = Arc::new(ClasspathIndex::new_with_fallback_jdk());
     let jm = Arc::new(WorkspaceJarManager::new());
 
-    let h = spawn_jar_indexing(
-        vec![root_a.clone(), root_b.clone()],
-        Arc::clone(&cp),
-        Arc::clone(&jm),
-    );
+    let h = spawn_jar_indexing(vec![root_a.clone(), root_b.clone()], Arc::clone(&cp), Arc::clone(&jm));
     let _ = h.wait().await;
     assert!(cp.get_class("com.multi.OnlyA").is_some());
     assert!(cp.get_class("com.multi.OnlyB").is_some());
@@ -777,14 +650,7 @@ async fn workspace_folder_removal_shared_jar_and_race_safety() {
     let regs = jm.register_roots(&[root_a.clone(), root_b.clone()]);
     let (norm_s, sg) = jm.begin_jar_indexing(&jar_shared);
     let (_, shared_classes) = ClasspathIndex::parse_jar_classes(&jar_shared);
-    jm.commit_jar_if_active(
-        &regs[0].0,
-        regs[0].1,
-        &norm_s,
-        sg,
-        shared_classes.clone(),
-        &cp,
-    );
+    jm.commit_jar_if_active(&regs[0].0, regs[0].1, &norm_s, sg, shared_classes.clone(), &cp);
     jm.commit_jar_if_active(&regs[1].0, regs[1].1, &norm_s, sg, shared_classes, &cp);
     let (norm_a, ag) = jm.begin_jar_indexing(&jar_a);
     let (_, a_classes) = ClasspathIndex::parse_jar_classes(&jar_a);
@@ -800,11 +666,9 @@ async fn workspace_folder_removal_shared_jar_and_race_safety() {
     assert!(cp.get_class("com.multi.OnlyB").is_some());
 
     // Race check: removed root_a must NOT accept late commit
-    let stale_raw =
-        build_class_bytes_with_options("com/multi/Stale", "java/lang/Object", None, false);
+    let stale_raw = build_class_bytes_with_options("com/multi/Stale", "java/lang/Object", None, false);
     let stale_cls = parse_class_bytes(&stale_raw).unwrap();
-    let inserted =
-        jm.commit_jar_if_active(&regs[0].0, regs[0].1, &norm_a, ag, vec![stale_cls], &cp);
+    let inserted = jm.commit_jar_if_active(&regs[0].0, regs[0].1, &norm_a, ag, vec![stale_cls], &cp);
     assert_eq!(inserted, 0);
     assert!(cp.get_class("com.multi.Stale").is_none());
 
@@ -830,8 +694,11 @@ fn concurrent_classpath_insert_remove_lookup_no_deadlock() {
                     fqn: fqn.clone(),
                     simple_name: format!("T{tid}_{iter}"),
                     package: Some("com.conc".into()),
+                    type_params: Vec::new(),
                     super_class: Some("java.lang.Object".into()),
+                    generic_super_class: None,
                     interfaces: vec![],
+                    generic_interfaces: Vec::new(),
                     is_public: true,
                     is_final: false,
                     is_abstract: false,
@@ -869,26 +736,11 @@ fn unc_forward_and_backslash_normalization_platform_independent() {
     assert_eq!(unc_fwd, unc_dot);
 
     let win_base = normalize_jar_identity(Path::new(r"C:\repo\lib.jar"));
-    assert_eq!(
-        win_base,
-        normalize_jar_identity(Path::new(r"c:\repo\lib.jar"))
-    );
-    assert_eq!(
-        win_base,
-        normalize_jar_identity(Path::new("C:/repo/lib.jar"))
-    );
-    assert_eq!(
-        win_base,
-        normalize_jar_identity(Path::new(r"C:\repo\.\lib.jar"))
-    );
-    assert_eq!(
-        win_base,
-        normalize_jar_identity(Path::new(r"C:\repo\foo\..\lib.jar"))
-    );
-    assert_eq!(
-        win_base,
-        normalize_jar_identity(Path::new(r"\\?\C:\repo\lib.jar"))
-    );
+    assert_eq!(win_base, normalize_jar_identity(Path::new(r"c:\repo\lib.jar")));
+    assert_eq!(win_base, normalize_jar_identity(Path::new("C:/repo/lib.jar")));
+    assert_eq!(win_base, normalize_jar_identity(Path::new(r"C:\repo\.\lib.jar")));
+    assert_eq!(win_base, normalize_jar_identity(Path::new(r"C:\repo\foo\..\lib.jar")));
+    assert_eq!(win_base, normalize_jar_identity(Path::new(r"\\?\C:\repo\lib.jar")));
 }
 
 #[test]
@@ -905,8 +757,11 @@ fn per_jar_generation_race_and_reregister_preservation() {
         fqn: "com.race.V1Class".into(),
         simple_name: "V1Class".into(),
         package: Some("com.race".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -919,8 +774,11 @@ fn per_jar_generation_race_and_reregister_preservation() {
         fqn: "com.race.V2Class".into(),
         simple_name: "V2Class".into(),
         package: Some("com.race".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -935,14 +793,7 @@ fn per_jar_generation_race_and_reregister_preservation() {
     assert!(cp.get_class("com.race.V2Class").is_some());
 
     // Late V1 commit MUST be rejected even though root is still active
-    let late_v1 = jm.commit_jar_if_active(
-        &regs1[0].0,
-        regs1[0].1,
-        &norm_jar,
-        gen_v1,
-        vec![v1_cls.clone()],
-        &cp,
-    );
+    let late_v1 = jm.commit_jar_if_active(&regs1[0].0, regs1[0].1, &norm_jar, gen_v1, vec![v1_cls.clone()], &cp);
     assert_eq!(late_v1, 0);
     assert!(cp.get_class("com.race.V1Class").is_none());
     assert!(cp.get_class("com.race.V2Class").is_some());
@@ -1013,15 +864,7 @@ public class UseOv {
     let app_li = LineIndex::new(app_src);
     let app_m = build_file_symbol_model(&app_t, app_src, &app_li);
 
-    let items = context_completions(
-        Some(&app_t),
-        app_src,
-        &app_li,
-        &app_m,
-        &sym_idx,
-        &cp,
-        Position::new(5, 10),
-    );
+    let items = context_completions(Some(&app_t), app_src, &app_li, &app_m, &sym_idx, &cp, Position::new(5, 10));
     assert_eq!(items.iter().filter(|i| i.label == "greet").count(), 1);
     assert_eq!(items.iter().filter(|i| i.label == "transform").count(), 1);
     assert_eq!(items.iter().filter(|i| i.label == "speak").count(), 1);
@@ -1039,8 +882,11 @@ fn project_class_extends_external_jdk_and_jar_superclass() {
         fqn: "com.ext.JarBase".into(),
         simple_name: "JarBase".into(),
         package: Some("com.ext".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -1050,8 +896,11 @@ fn project_class_extends_external_jdk_and_jar_superclass() {
         methods: vec![
             ClassMethodInfo {
                 name: "jarMethod".into(),
+                type_params: Vec::new(),
                 param_types: vec![],
+                generic_param_types: Vec::new(),
                 return_type: "void".into(),
+                generic_return_type: None,
                 descriptor: "()V".into(),
                 is_public: true,
                 is_protected: false,
@@ -1060,8 +909,11 @@ fn project_class_extends_external_jdk_and_jar_superclass() {
             },
             ClassMethodInfo {
                 name: "jarSecret".into(),
+                type_params: Vec::new(),
                 param_types: vec![],
+                generic_param_types: Vec::new(),
                 return_type: "void".into(),
+                generic_return_type: None,
                 descriptor: "()V".into(),
                 is_public: false,
                 is_protected: false,
@@ -1070,10 +922,7 @@ fn project_class_extends_external_jdk_and_jar_superclass() {
             },
         ],
     };
-    cp.insert_class_if_absent(
-        ext_jar_cls,
-        ClassOrigin::Jar(std::path::PathBuf::from("ext.jar")),
-    );
+    cp.insert_class_if_absent(ext_jar_cls, ClassOrigin::Jar(std::path::PathBuf::from("ext.jar")));
 
     let my_list_uri = Url::parse("file:///MyList.java").unwrap();
     let my_list_src = "\
@@ -1123,15 +972,7 @@ public class UnknownChild extends MissingExternalType {
         let app_li = LineIndex::new(&code);
         let app_m = build_file_symbol_model(&app_t, &code, &app_li);
         let col = code.lines().nth(3).unwrap().encode_utf16().count() as u32;
-        context_completions(
-            Some(&app_t),
-            &code,
-            &app_li,
-            &app_m,
-            &sym_idx,
-            &cp,
-            Position::new(3, col),
-        )
+        context_completions(Some(&app_t), &code, &app_li, &app_m, &sym_idx, &cp, Position::new(3, col))
     };
 
     let list_items = run_case("MyList list; list.");
@@ -1161,8 +1002,11 @@ fn chained_external_superclass_and_same_package_resolution() {
         fqn: "com.example.Helper".into(),
         simple_name: "Helper".into(),
         package: Some("com.example".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -1172,8 +1016,11 @@ fn chained_external_superclass_and_same_package_resolution() {
         methods: vec![
             ClassMethodInfo {
                 name: "help".into(),
+                type_params: Vec::new(),
                 param_types: vec![],
+                generic_param_types: Vec::new(),
                 return_type: "void".into(),
+                generic_return_type: None,
                 descriptor: "()V".into(),
                 is_public: true,
                 is_protected: false,
@@ -1182,8 +1029,11 @@ fn chained_external_superclass_and_same_package_resolution() {
             },
             ClassMethodInfo {
                 name: "helperSecret".into(),
+                type_params: Vec::new(),
                 param_types: vec![],
+                generic_param_types: Vec::new(),
                 return_type: "void".into(),
+                generic_return_type: None,
                 descriptor: "()V".into(),
                 is_public: false,
                 is_protected: false,
@@ -1192,18 +1042,18 @@ fn chained_external_superclass_and_same_package_resolution() {
             },
         ],
     };
-    cp.insert_class_if_absent(
-        helper_cls,
-        ClassOrigin::Jar(std::path::PathBuf::from("ext.jar")),
-    );
+    cp.insert_class_if_absent(helper_cls, ClassOrigin::Jar(std::path::PathBuf::from("ext.jar")));
 
     // Same-package external superclass JarBase (no explicit import needed in com.example)
     let jar_base_cls = ParsedClassFile {
         fqn: "com.example.JarBase".into(),
         simple_name: "JarBase".into(),
         package: Some("com.example".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -1212,6 +1062,7 @@ fn chained_external_superclass_and_same_package_resolution() {
         fields: vec![ClassFieldInfo {
             name: "extField".into(),
             type_name: "com.example.Helper".into(),
+            generic_type: None,
             descriptor: "Lcom/example/Helper;".into(),
             is_public: true,
             is_protected: false,
@@ -1220,8 +1071,11 @@ fn chained_external_superclass_and_same_package_resolution() {
         }],
         methods: vec![ClassMethodInfo {
             name: "extMethod".into(),
+            type_params: Vec::new(),
             param_types: vec![],
+            generic_param_types: Vec::new(),
             return_type: "void".into(),
+            generic_return_type: None,
             descriptor: "()V".into(),
             is_public: true,
             is_protected: false,
@@ -1229,10 +1083,7 @@ fn chained_external_superclass_and_same_package_resolution() {
             is_static: false,
         }],
     };
-    cp.insert_class_if_absent(
-        jar_base_cls,
-        ClassOrigin::Jar(std::path::PathBuf::from("ext.jar")),
-    );
+    cp.insert_class_if_absent(jar_base_cls, ClassOrigin::Jar(std::path::PathBuf::from("ext.jar")));
 
     // Ambiguous wildcard types in two unrelated packages
     for pkg in ["com.amb1", "com.amb2"] {
@@ -1241,8 +1092,11 @@ fn chained_external_superclass_and_same_package_resolution() {
                 fqn: format!("{pkg}.DupName"),
                 simple_name: "DupName".into(),
                 package: Some(pkg.into()),
+                type_params: Vec::new(),
                 super_class: Some("java.lang.Object".into()),
+                generic_super_class: None,
                 interfaces: vec![],
+                generic_interfaces: Vec::new(),
                 is_public: true,
                 is_final: false,
                 is_abstract: false,
@@ -1251,8 +1105,11 @@ fn chained_external_superclass_and_same_package_resolution() {
                 fields: vec![],
                 methods: vec![ClassMethodInfo {
                     name: "ambMethod".into(),
+                    type_params: Vec::new(),
                     param_types: vec![],
+                    generic_param_types: Vec::new(),
                     return_type: "void".into(),
+                    generic_return_type: None,
                     descriptor: "()V".into(),
                     is_public: true,
                     is_protected: false,
@@ -1297,42 +1154,18 @@ public class UseChain {
     let am = build_file_symbol_model(&at, app_src, &ali);
 
     // 1. Direct + inherited same-package external superclass members
-    let direct_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(6, 14),
-    );
+    let direct_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(6, 14));
     assert!(direct_items.iter().any(|i| i.label == "childField"));
     assert!(direct_items.iter().any(|i| i.label == "extField"));
     assert!(direct_items.iter().any(|i| i.label == "extMethod"));
 
     // 2. Chained completion through inherited external field `child.extField.`
-    let chain_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(7, 23),
-    );
+    let chain_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(7, 23));
     assert!(chain_items.iter().any(|i| i.label == "help"));
     assert!(!chain_items.iter().any(|i| i.label == "helperSecret"));
 
     // 3. Ambiguous wildcard `DupName` must NOT pick an arbitrary package
-    let amb_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(9, 10),
-    );
+    let amb_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(9, 10));
     assert!(!amb_items.iter().any(|i| i.label == "ambMethod"));
 }
 
@@ -1355,10 +1188,7 @@ async fn watched_jar_case_insensitive_extensions_and_non_utf8() {
         assert!(!is_jar_path(bad_ext));
     }
 
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let root = std::env::temp_dir().join(format!("kynora_casejar_{nanos}"));
     fs::create_dir_all(&root).unwrap();
 
@@ -1368,10 +1198,7 @@ async fn watched_jar_case_insensitive_extensions_and_non_utf8() {
     let jm = Arc::new(WorkspaceJarManager::new());
     let _ = jm.register_roots(std::slice::from_ref(&root));
 
-    for (idx, fname) in ["library.JAR", "library.Jar", "library.jAr"]
-        .iter()
-        .enumerate()
-    {
+    for (idx, fname) in ["library.JAR", "library.Jar", "library.jAr"].iter().enumerate() {
         let jp = root.join(fname);
         let cls_internal = format!("com/casejar/Mod{idx}");
         let cls_fqn = format!("com.casejar.Mod{idx}");
@@ -1379,36 +1206,21 @@ async fn watched_jar_case_insensitive_extensions_and_non_utf8() {
         {
             let f = File::create(&jp).unwrap();
             let mut z = ZipWriter::new(f);
-            z.start_file(
-                format!("{cls_internal}.class"),
-                SimpleFileOptions::default(),
-            )
-            .unwrap();
+            z.start_file(format!("{cls_internal}.class"), SimpleFileOptions::default()).unwrap();
             z.write_all(&raw_v1).unwrap();
             z.finish().unwrap();
         }
         let uri = Url::from_file_path(&jp).unwrap();
         process_watched_file_event(&uri, FileChangeType::CREATED, &vfs, &sym_idx, &cp, &jm).await;
-        assert!(
-            cp.get_class(&cls_fqn).is_some(),
-            "expected {cls_fqn} after CREATED"
-        );
-        assert_eq!(
-            sym_idx.indexed_file_count(),
-            0,
-            "JAR must not go to Java SymbolIndex"
-        );
+        assert!(cp.get_class(&cls_fqn).is_some(), "expected {cls_fqn} after CREATED");
+        assert_eq!(sym_idx.indexed_file_count(), 0, "JAR must not go to Java SymbolIndex");
 
         // CHANGED event replaces bytecode
         let raw_v2 = build_class_bytes_with_options(&cls_internal, "java/lang/Number", None, false);
         {
             let f = File::create(&jp).unwrap();
             let mut z = ZipWriter::new(f);
-            z.start_file(
-                format!("{cls_internal}.class"),
-                SimpleFileOptions::default(),
-            )
-            .unwrap();
+            z.start_file(format!("{cls_internal}.class"), SimpleFileOptions::default()).unwrap();
             z.write_all(&raw_v2).unwrap();
             z.finish().unwrap();
         }
@@ -1442,8 +1254,11 @@ fn watched_jar_orphaned_commit_rejected_across_root_lifecycle() {
         fqn: "com.orphan.OnlyA".into(),
         simple_name: "OnlyA".into(),
         package: Some("com.orphan".into()),
+        type_params: Vec::new(),
         super_class: Some("java.lang.Object".into()),
+        generic_super_class: None,
         interfaces: vec![],
+        generic_interfaces: Vec::new(),
         is_public: true,
         is_final: false,
         is_abstract: false,
@@ -1507,25 +1322,19 @@ fn watched_jar_orphaned_commit_rejected_across_root_lifecycle() {
 async fn async_spawn_jar_indexing_deterministic_interleavings() {
     use tokio::sync::Notify;
 
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let base = std::env::temp_dir().join(format!("kynora_async_gate_{nanos}"));
     let root = base.join("ws");
     fs::create_dir_all(&root).unwrap();
     let jar = root.join("app.jar");
 
-    let raw_v1 =
-        build_class_bytes_with_options("com/asyncrace/V1", "java/lang/Object", None, false);
-    let raw_v2 =
-        build_class_bytes_with_options("com/asyncrace/V2", "java/lang/Object", None, false);
+    let raw_v1 = build_class_bytes_with_options("com/asyncrace/V1", "java/lang/Object", None, false);
+    let raw_v2 = build_class_bytes_with_options("com/asyncrace/V2", "java/lang/Object", None, false);
 
     let write_jar = |bytes: &[u8], cls_path: &str| {
         let f = File::create(&jar).unwrap();
         let mut z = ZipWriter::new(f);
-        z.start_file(cls_path, SimpleFileOptions::default())
-            .unwrap();
+        z.start_file(cls_path, SimpleFileOptions::default()).unwrap();
         z.write_all(bytes).unwrap();
         z.finish().unwrap();
     };
@@ -1595,17 +1404,17 @@ fn explicit_import_shadows_same_package_external_type() {
     use kynora_java_engine::scope::ImportSpec;
 
     let cp = ClasspathIndex::new_with_fallback_jdk();
-    for (fqn, pkg) in [
-        ("com.example.Date", "com.example"),
-        ("java.sql.Date", "java.sql"),
-    ] {
+    for (fqn, pkg) in [("com.example.Date", "com.example"), ("java.sql.Date", "java.sql")] {
         cp.insert_class_if_absent(
             ParsedClassFile {
                 fqn: fqn.into(),
                 simple_name: "Date".into(),
                 package: Some(pkg.into()),
+                type_params: Vec::new(),
                 super_class: Some("java.lang.Object".into()),
+                generic_super_class: None,
                 interfaces: vec![],
+                generic_interfaces: Vec::new(),
                 is_public: true,
                 is_final: false,
                 is_abstract: false,
@@ -1698,49 +1507,17 @@ public class CrossCaller {
     let ali = LineIndex::new(app_src);
     let am = build_file_symbol_model(&at, app_src, &ali);
 
-    let h_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(6, 21),
-    );
+    let h_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(6, 21));
     assert!(h_items.iter().any(|i| i.label == "helpSamePkg"));
     assert!(!h_items.iter().any(|i| i.label == "wrongHelper"));
 
-    let w_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(7, 21),
-    );
+    let w_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(7, 21));
     assert!(w_items.iter().any(|i| i.label == "spin"));
 
-    let fqn_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(8, 24),
-    );
+    let fqn_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(8, 24));
     assert!(fqn_items.iter().any(|i| i.label == "spin"));
 
-    let unk_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(9, 22),
-    );
+    let unk_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(9, 22));
     assert!(!unk_items.iter().any(|i| i.label == "helpSamePkg"));
     assert!(!unk_items.iter().any(|i| i.label == "spin"));
 }
@@ -1749,25 +1526,19 @@ public class CrossCaller {
 async fn two_concurrent_spawn_jar_indexing_tasks_v2_before_v1() {
     use tokio::sync::Notify;
 
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let base = std::env::temp_dir().join(format!("kynora_two_tasks_{nanos}"));
     let root = base.join("ws");
     fs::create_dir_all(&root).unwrap();
     let jar = root.join("app.jar");
 
-    let raw_v1 =
-        build_class_bytes_with_options("com/conc2/V1Only", "java/lang/Object", None, false);
-    let raw_v2 =
-        build_class_bytes_with_options("com/conc2/V2Only", "java/lang/Object", None, false);
+    let raw_v1 = build_class_bytes_with_options("com/conc2/V1Only", "java/lang/Object", None, false);
+    let raw_v2 = build_class_bytes_with_options("com/conc2/V2Only", "java/lang/Object", None, false);
 
     let write_jar = |bytes: &[u8], cls_path: &str| {
         let f = File::create(&jar).unwrap();
         let mut z = ZipWriter::new(f);
-        z.start_file(cls_path, SimpleFileOptions::default())
-            .unwrap();
+        z.start_file(cls_path, SimpleFileOptions::default()).unwrap();
         z.write_all(bytes).unwrap();
         z.finish().unwrap();
     };
@@ -1791,8 +1562,12 @@ async fn two_concurrent_spawn_jar_indexing_tasks_v2_before_v1() {
 
     // 2. Write V2 JAR and start a second concurrent spawn_jar_indexing_with_gate task
     write_jar(&raw_v2, "com/conc2/V2Only.class");
-    let h2 =
-        spawn_jar_indexing_with_gate(vec![root.clone()], Arc::clone(&cp), Arc::clone(&jm), None);
+    let h2 = spawn_jar_indexing_with_gate(
+        vec![root.clone()],
+        Arc::clone(&cp),
+        Arc::clone(&jm),
+        None,
+    );
 
     // 3. Let V2 commit BEFORE V1
     let v2_committed = h2.wait().await;
@@ -1817,8 +1592,7 @@ fn cross_index_explicit_import_shadows_same_package_project_type() {
 
     // Project source: com.example.Date
     let proj_date_uri = Url::parse("file:///ProjectDate.java").unwrap();
-    let proj_date_src =
-        "package com.example;\npublic class Date {\n    public void projectDateOnly() {}\n}\n";
+    let proj_date_src = "package com.example;\npublic class Date {\n    public void projectDateOnly() {}\n}\n";
     let pd_t = parse_java(proj_date_src, None).unwrap();
     let pd_li = LineIndex::new(proj_date_src);
     let pd_m = Arc::new(build_file_symbol_model(&pd_t, proj_date_src, &pd_li));
@@ -1831,8 +1605,11 @@ fn cross_index_explicit_import_shadows_same_package_project_type() {
             fqn: "java.sql.Date".into(),
             simple_name: "Date".into(),
             package: Some("java.sql".into()),
+            type_params: Vec::new(),
             super_class: Some("java.lang.Object".into()),
+            generic_super_class: None,
             interfaces: vec![],
+            generic_interfaces: Vec::new(),
             is_public: true,
             is_final: false,
             is_abstract: false,
@@ -1841,8 +1618,11 @@ fn cross_index_explicit_import_shadows_same_package_project_type() {
             fields: vec![],
             methods: vec![ClassMethodInfo {
                 name: "sqlDateOnly".into(),
+                type_params: Vec::new(),
                 param_types: vec![],
+                generic_param_types: Vec::new(),
                 return_type: "void".into(),
+                generic_return_type: None,
                 descriptor: "()V".into(),
                 is_public: true,
                 is_protected: false,
@@ -1867,15 +1647,8 @@ public class UseSqlDate {
     let ce_t = parse_java(caller_explicit, None).unwrap();
     let ce_li = LineIndex::new(caller_explicit);
     let ce_m = build_file_symbol_model(&ce_t, caller_explicit, &ce_li);
-    let ce_items = context_completions(
-        Some(&ce_t),
-        caller_explicit,
-        &ce_li,
-        &ce_m,
-        &sym_idx,
-        &cp,
-        Position::new(5, 14),
-    );
+    let ce_items =
+        context_completions(Some(&ce_t), caller_explicit, &ce_li, &ce_m, &sym_idx, &cp, Position::new(5, 14));
     assert!(ce_items.iter().any(|i| i.label == "sqlDateOnly"));
     assert!(!ce_items.iter().any(|i| i.label == "projectDateOnly"));
 
@@ -1892,37 +1665,22 @@ public class UseProjDate {
     let cs_t = parse_java(caller_same_pkg, None).unwrap();
     let cs_li = LineIndex::new(caller_same_pkg);
     let cs_m = build_file_symbol_model(&cs_t, caller_same_pkg, &cs_li);
-    let cs_items = context_completions(
-        Some(&cs_t),
-        caller_same_pkg,
-        &cs_li,
-        &cs_m,
-        &sym_idx,
-        &cp,
-        Position::new(4, 14),
-    );
+    let cs_items =
+        context_completions(Some(&cs_t), caller_same_pkg, &cs_li, &cs_m, &sym_idx, &cp, Position::new(4, 14));
     assert!(cs_items.iter().any(|i| i.label == "projectDateOnly"));
     assert!(!cs_items.iter().any(|i| i.label == "sqlDateOnly"));
 
     // 3. Identical FQN `java.sql.Date` in BOTH SymbolIndex and ClasspathIndex -> source-over-binary wins
     let src_sql_uri = Url::parse("file:///SqlDateOverride.java").unwrap();
-    let src_sql_code =
-        "package java.sql;\npublic class Date {\n    public void sourceSqlMethod() {}\n}\n";
+    let src_sql_code = "package java.sql;\npublic class Date {\n    public void sourceSqlMethod() {}\n}\n";
     let ss_t = parse_java(src_sql_code, None).unwrap();
     let ss_li = LineIndex::new(src_sql_code);
     let ss_m = Arc::new(build_file_symbol_model(&ss_t, src_sql_code, &ss_li));
     let ss_id = vfs.set_open_buffer(&src_sql_uri, Arc::from(src_sql_code));
     sym_idx.update_file(ss_id, src_sql_uri, ss_m);
 
-    let sob_items = context_completions(
-        Some(&ce_t),
-        caller_explicit,
-        &ce_li,
-        &ce_m,
-        &sym_idx,
-        &cp,
-        Position::new(5, 14),
-    );
+    let sob_items =
+        context_completions(Some(&ce_t), caller_explicit, &ce_li, &ce_m, &sym_idx, &cp, Position::new(5, 14));
     assert!(sob_items.iter().any(|i| i.label == "sourceSqlMethod"));
     assert!(!sob_items.iter().any(|i| i.label == "sqlDateOnly"));
 }
@@ -1988,29 +1746,13 @@ public class UseInhField {
     let am = build_file_symbol_model(&at, app_src, &ali);
 
     // Private inherited field must NOT leak on `child.`
-    let direct_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(6, 14),
-    );
+    let direct_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(6, 14));
     assert!(direct_items.iter().any(|i| i.label == "helper"));
     assert!(!direct_items.iter().any(|i| i.label == "secretHelper"));
 
     // Chained `child.helper.` must use ParentWithField's declaring context (`com.helpers.Helper`),
     // NOT caller's `com.other.Helper`
-    let chain_items = context_completions(
-        Some(&at),
-        app_src,
-        &ali,
-        &am,
-        &sym_idx,
-        &cp,
-        Position::new(7, 21),
-    );
+    let chain_items = context_completions(Some(&at), app_src, &ali, &am, &sym_idx, &cp, Position::new(7, 21));
     assert!(chain_items.iter().any(|i| i.label == "helpDistinctive"));
     assert!(!chain_items.iter().any(|i| i.label == "wrongHelper"));
 }

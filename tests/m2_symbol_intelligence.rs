@@ -191,10 +191,7 @@ fn ambiguous_short_names_are_not_guessed_and_uri_normalizes() {
     let vfs = Vfs::new();
     let index = SymbolIndex::new();
 
-    for (path, pkg) in [
-        ("file:///A/Dup.java", "pkg.a"),
-        ("file:///B/Dup.java", "pkg.b"),
-    ] {
+    for (path, pkg) in [("file:///A/Dup.java", "pkg.a"), ("file:///B/Dup.java", "pkg.b")] {
         let u = Url::parse(path).unwrap();
         let src = format!("package {pkg};\npublic class Dup {{}}\n");
         let t = parse_java(&src, None).unwrap();
@@ -245,18 +242,13 @@ async fn workspace_indexing_cross_file_definition_delete_and_dedup_roots() {
 
     let ignored_dir = root.join("target");
     fs::create_dir_all(&ignored_dir).unwrap();
-    fs::write(
-        ignored_dir.join("Generated.java"),
-        "public class Generated {}",
-    )
-    .unwrap();
+    fs::write(ignored_dir.join("Generated.java"), "public class Generated {}").unwrap();
 
     assert_eq!(deduplicate_roots(vec![root.clone(), root.clone()]).len(), 1);
 
     let vfs = Arc::new(Vfs::new());
     let index = Arc::new(SymbolIndex::new());
-    let count =
-        index_workspace_roots(vec![root.clone()], Arc::clone(&vfs), Arc::clone(&index)).await;
+    let count = index_workspace_roots(vec![root.clone()], Arc::clone(&vfs), Arc::clone(&index)).await;
     assert_eq!(count, 2);
     assert_eq!(index.indexed_file_count(), 2);
 
@@ -282,17 +274,12 @@ async fn workspace_indexing_cross_file_definition_delete_and_dedup_roots() {
     assert_eq!(def.range.start.line, 3);
 
     // Open buffer must not be overwritten by disk indexing or disk DELETE watcher event
-    vfs.set_open_buffer(
-        &user_uri,
-        Arc::from("package com.example;\npublic class EditedUser {}"),
-    );
+    vfs.set_open_buffer(&user_uri, Arc::from("package com.example;\npublic class EditedUser {}"));
     assert!(!index_disk_file(&user_path, &vfs, &index));
     remove_disk_or_workspace_file(&user_uri, &vfs, &index);
     assert!(vfs.is_open(&user_uri));
     assert_eq!(
-        vfs.get_entry(vfs.file_id(&user_uri).unwrap())
-            .unwrap()
-            .source,
+        vfs.get_entry(vfs.file_id(&user_uri).unwrap()).unwrap().source,
         FileSource::OpenBuffer
     );
 
@@ -319,8 +306,7 @@ async fn bounded_workspace_indexing_and_cancellation_work_cleanly() {
 
     let vfs = Arc::new(Vfs::new());
     let index = Arc::new(SymbolIndex::new());
-    let indexed =
-        index_workspace_roots(vec![root.clone()], Arc::clone(&vfs), Arc::clone(&index)).await;
+    let indexed = index_workspace_roots(vec![root.clone()], Arc::clone(&vfs), Arc::clone(&index)).await;
     assert_eq!(indexed, 60);
     assert_eq!(index.indexed_file_count(), 60);
 
@@ -411,8 +397,7 @@ public class Constructs {
     index.update_file(util_id, util_uri.clone(), util_m);
 
     let bad_caller_uri = Url::parse("file:///BadCaller.java").unwrap();
-    let bad_src =
-        "package app;\nimport com.math.Util.add;\npublic class BadCaller { int x = add(1, 2); }\n";
+    let bad_src = "package app;\nimport com.math.Util.add;\npublic class BadCaller { int x = add(1, 2); }\n";
     let bad_t = parse_java(bad_src, None).unwrap();
     let bad_idx = LineIndex::new(bad_src);
     let bad_m = Arc::new(build_file_symbol_model(&bad_t, bad_src, &bad_idx));
@@ -492,11 +477,10 @@ public class TryAndRecord {
     let idx = LineIndex::new(src);
     let model = build_file_symbol_model(&tree, src, &idx);
 
-    assert!(model.symbols.iter().any(|s| s.name == "Box"
-        && matches!(
-            s.kind,
-            kynora_java_engine::scope::SymbolDefKind::Constructor
-        )));
+    assert!(model
+        .symbols
+        .iter()
+        .any(|s| s.name == "Box" && matches!(s.kind, kynora_java_engine::scope::SymbolDefKind::Constructor)));
 
     // Inside try block (line 12): `res` resolves to line 11
     let in_try = goto_definition(&uri, &tree, src, &idx, &model, Position::new(12, 13)).unwrap();
@@ -518,11 +502,7 @@ public class TryAndRecord {
     assert_eq!(disk_snap.symbol_model.symbols[0].name, "DiskOnly");
 
     coord
-        .open(
-            f_uri.clone(),
-            1,
-            "public class DiskOnly { int fromEditor = 2; }".to_string(),
-        )
+        .open(f_uri.clone(), 1, "public class DiskOnly { int fromEditor = 2; }".to_string())
         .await;
     let open_snap = coord.get_open_or_disk_snapshot(&f_uri).await.unwrap();
     assert!(open_snap.text.contains("fromEditor"));
@@ -551,10 +531,7 @@ public class TryAndRecord {
         handles.push(thread::spawn(move || {
             for step in 0..50 {
                 let u = Url::parse(&format!("file:///Stress{}.java", step % 8)).unwrap();
-                let s = format!(
-                    "package p{t};\npublic class Stress{} {{ int f{step} = {step}; }}\n",
-                    step % 8
-                );
+                let s = format!("package p{t};\npublic class Stress{} {{ int f{step} = {step}; }}\n", step % 8);
                 let tr = parse_java(&s, None).unwrap();
                 let li = LineIndex::new(&s);
                 let m = Arc::new(build_file_symbol_model(&tr, &s, &li));
@@ -670,8 +647,7 @@ fn wildcard_import_resolution_and_ambiguity_guard() {
     index.update_file(acct_id, acct_uri.clone(), acct_m);
 
     let caller_uri = Url::parse("file:///Service.java").unwrap();
-    let caller_src =
-        "package com.app;\nimport com.models.*;\npublic class Service { Account a; }\n";
+    let caller_src = "package com.app;\nimport com.models.*;\npublic class Service { Account a; }\n";
     let caller_t = parse_java(caller_src, None).unwrap();
     let caller_idx = LineIndex::new(caller_src);
     let caller_m = Arc::new(build_file_symbol_model(&caller_t, caller_src, &caller_idx));
@@ -751,8 +727,7 @@ fn wildcard_disambiguates_duplicate_names_and_static_wildcard_works() {
     index.update_file(id2, acct_other_uri, m2);
 
     let caller_uri = Url::parse("file:///WildcardCaller.java").unwrap();
-    let caller_src =
-        "package com.app;\nimport com.models.*;\npublic class WildcardCaller { Account a; }\n";
+    let caller_src = "package com.app;\nimport com.models.*;\npublic class WildcardCaller { Account a; }\n";
     let tc = parse_java(caller_src, None).unwrap();
     let ic = LineIndex::new(caller_src);
     let mc = Arc::new(build_file_symbol_model(&tc, caller_src, &ic));
@@ -760,15 +735,7 @@ fn wildcard_disambiguates_duplicate_names_and_static_wildcard_works() {
     index.update_file(idc, caller_uri.clone(), Arc::clone(&mc));
 
     let resolved = index
-        .goto_definition(
-            idc,
-            &caller_uri,
-            &tc,
-            caller_src,
-            &ic,
-            &mc,
-            Position::new(2, 32),
-        )
+        .goto_definition(idc, &caller_uri, &tc, caller_src, &ic, &mc, Position::new(2, 32))
         .unwrap();
     assert_eq!(resolved.uri, acct_models_uri);
 

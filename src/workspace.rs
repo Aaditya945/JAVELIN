@@ -250,8 +250,6 @@ pub struct WorkspaceJarManager {
     state: std::sync::Mutex<JarTrackerState>,
 }
 
-pub type WatchedJarBegin = (PathBuf, u64, Vec<(PathBuf, u64)>);
-
 impl WorkspaceJarManager {
     pub fn new() -> Self {
         Self::default()
@@ -319,7 +317,11 @@ impl WorkspaceJarManager {
 
     /// Captures active owning workspace roots and advances per-JAR generation before parsing a
     /// watched JAR. Returns `None` if no active workspace root owns or contains `jar_path`.
-    pub fn begin_watched_jar_indexing(&self, jar_path: &Path) -> Option<WatchedJarBegin> {
+    #[allow(clippy::type_complexity)]
+    pub fn begin_watched_jar_indexing(
+        &self,
+        jar_path: &Path,
+    ) -> Option<(PathBuf, u64, Vec<(PathBuf, u64)>)> {
         let norm_jar = crate::classpath::normalize_jar_identity(jar_path);
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let expected_owners: Vec<(PathBuf, u64)> = guard
@@ -430,7 +432,11 @@ impl WorkspaceJarManager {
         classpath.insert_jar_classes(&norm_jar, classes)
     }
 
-    pub fn remove_jar(&self, jar_path: &Path, classpath: &crate::classpath::ClasspathIndex) {
+    pub fn remove_jar(
+        &self,
+        jar_path: &Path,
+        classpath: &crate::classpath::ClasspathIndex,
+    ) {
         let norm_jar = crate::classpath::normalize_jar_identity(jar_path);
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let inv_gen = guard.bump_gen();
@@ -512,7 +518,12 @@ pub fn spawn_jar_indexing_with_gate(
                     break;
                 }
                 total += jar_manager.commit_jar_if_active(
-                    &norm_root, root_gen, &norm_jar, jar_gen, classes, &classpath,
+                    &norm_root,
+                    root_gen,
+                    &norm_jar,
+                    jar_gen,
+                    classes,
+                    &classpath,
                 );
             }
         }
@@ -549,7 +560,11 @@ pub async fn process_watched_file_event(
                         let (_, classes) =
                             crate::classpath::ClasspathIndex::parse_jar_classes(&path);
                         jm_ref.commit_watched_jar_if_current(
-                            &norm_jar, jar_gen, &owners, classes, &cp_ref,
+                            &norm_jar,
+                            jar_gen,
+                            &owners,
+                            classes,
+                            &cp_ref,
                         );
                     })
                     .await;

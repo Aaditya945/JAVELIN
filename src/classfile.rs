@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::fmt;
 
+pub const MAX_SIGNATURE_DEPTH: usize = 64;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClassParseError {
     InvalidMagic,
@@ -9,6 +11,7 @@ pub enum ClassParseError {
     InvalidConstantPoolTag(u8),
     InvalidConstantPoolIndex(u16),
     InvalidDescriptor(String),
+    InvalidSignature(String),
 }
 
 impl fmt::Display for ClassParseError {
@@ -20,14 +23,179 @@ impl fmt::Display for ClassParseError {
             Self::InvalidConstantPoolTag(t) => write!(f, "invalid constant pool tag {t}"),
             Self::InvalidConstantPoolIndex(i) => write!(f, "invalid constant pool index {i}"),
             Self::InvalidDescriptor(d) => write!(f, "invalid JVM descriptor `{d}`"),
+            Self::InvalidSignature(s) => write!(f, "invalid JVM signature `{s}`"),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeArgument {
+    /// `*` (unbounded wildcard `?`)
+    Wildcard,
+    /// `+T` (`? extends T`)
+    Extends(GenericType),
+    /// `-T` (`? super T`)
+    Super(GenericType),
+    /// `T` (exact type argument)
+    Exact(GenericType),
+}
+
+impl TypeArgument {
+    pub fn short_name(&self) -> String {
+        match self {
+            Self::Wildcard => "?".to_string(),
+            Self::Extends(t) => format!("? extends {}", t.short_name()),
+            Self::Super(t) => format!("? super {}", t.short_name()),
+            Self::Exact(t) => t.short_name(),
+        }
+    }
+}
+
+impl fmt::Display for TypeArgument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Wildcard => write!(f, "?"),
+            Self::Extends(t) => write!(f, "? extends {t}"),
+            Self::Super(t) => write!(f, "? super {t}"),
+            Self::Exact(t) => write!(f, "{t}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GenericType {
+    /// Primitive type (`byte`, `char`, `double`, `float`, `int`, `long`, `short`, `boolean`, `void`)
+    Primitive(String),
+    /// Type variable (`TE;` -> `E`)
+    TypeVariable(String),
+    /// Array type (`[T` -> `T[]`)
+    Array(Box<GenericType>),
+    /// Class or interface type (`Ljava/util/List<Ljava/lang/String;>;` or `Outer<A>.Inner<B>`)
+    Class {
+        fqn: String,
+        type_args: Vec<TypeArgument>,
+        outer: Option<Box<GenericType>>,
+    },
+}
+
+impl GenericType {
+    pub fn short_name(&self) -> String {
+        match self {
+            Self::Primitive(p) | Self::TypeVariable(p) => p.clone(),
+            Self::Array(inner) => format!("{}[]", inner.short_name()),
+            Self::Class {
+                fqn,
+                type_args,
+                outer,
+            } => {
+                let simple = fqn.rsplit('.').next().unwrap_or(fqn);
+                let args = if type_args.is_empty() {
+                    String::new()
+                } else {
+                    let rendered: Vec<String> =
+                        type_args.iter().map(TypeArgument::short_name).collect();
+                    format!("<{}>", rendered.join(", "))
+                };
+                if let Some(out) = outer {
+                    format!("{}.{simple}{args}", out.short_name())
+                } else {
+                    format!("{simple}{args}")
+                }
+            }
+        }
+    }
+}
+
+impl fmt::Display for GenericType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Primitive(p) | Self::TypeVariable(p) => write!(f, "{p}"),
+            Self::Array(inner) => write!(f, "{inner}[]"),
+            Self::Class {
+                fqn,
+                type_args,
+                outer,
+            } => {
+                if let Some(out) = outer {
+                    let simple = fqn.rsplit('.').next().unwrap_or(fqn);
+                    write!(f, "{out}.{simple}")?;
+                } else {
+                    write!(f, "{fqn}")?;
+                }
+                if !type_args.is_empty() {
+                    write!(f, "<")?;
+                    for (i, arg) in type_args.iter().enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{arg}")?;
+                    }
+                    write!(f, ">")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeParamDecl {
+    pub name: String,
+    pub bounds: Vec<GenericType>,
+}
+
+impl TypeParamDecl {
+    pub fn short_name(&self) -> String {
+        let non_object_bounds: Vec<String> = self
+            .bounds
+            .iter()
+            .filter(|b| !matches!(b, GenericType::Class { fqn, type_args, .. } if fqn == "java.lang.Object" && type_args.is_empty()))
+            .map(GenericType::short_name)
+            .collect();
+        if non_object_bounds.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} extends {}", self.name, non_object_bounds.join(" & "))
+        }
+    }
+}
+
+impl fmt::Display for TypeParamDecl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let non_object_bounds: Vec<String> = self
+            .bounds
+            .iter()
+            .filter(|b| !matches!(b, GenericType::Class { fqn, type_args, .. } if fqn == "java.lang.Object" && type_args.is_empty()))
+            .map(ToString::to_string)
+            .collect();
+        if non_object_bounds.is_empty() {
+            write!(f, "{}", self.name)
+        } else {
+            write!(f, "{} extends {}", self.name, non_object_bounds.join(" & "))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassSignature {
+    pub type_params: Vec<TypeParamDecl>,
+    pub super_class: GenericType,
+    pub interfaces: Vec<GenericType>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MethodSignature {
+    pub type_params: Vec<TypeParamDecl>,
+    pub param_types: Vec<GenericType>,
+    pub return_type: GenericType,
+    pub throws_types: Vec<GenericType>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassFieldInfo {
     pub name: String,
     pub type_name: String,
+    pub generic_type: Option<GenericType>,
     pub descriptor: String,
     pub is_public: bool,
     pub is_protected: bool,
@@ -38,8 +206,11 @@ pub struct ClassFieldInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassMethodInfo {
     pub name: String,
+    pub type_params: Vec<TypeParamDecl>,
     pub param_types: Vec<String>,
+    pub generic_param_types: Vec<GenericType>,
     pub return_type: String,
+    pub generic_return_type: Option<GenericType>,
     pub descriptor: String,
     pub is_public: bool,
     pub is_protected: bool,
@@ -52,8 +223,11 @@ pub struct ParsedClassFile {
     pub fqn: String,
     pub simple_name: String,
     pub package: Option<String>,
+    pub type_params: Vec<TypeParamDecl>,
     pub super_class: Option<String>,
+    pub generic_super_class: Option<GenericType>,
     pub interfaces: Vec<String>,
+    pub generic_interfaces: Vec<GenericType>,
     pub is_public: bool,
     pub is_final: bool,
     pub is_abstract: bool,
@@ -223,7 +397,7 @@ pub fn parse_class_bytes(bytes: &[u8]) -> Result<ParsedClassFile, ClassParseErro
         let f_flags = c.read_u2()?;
         let name_idx = c.read_u2()?;
         let desc_idx = c.read_u2()?;
-        skip_attributes(&mut c)?;
+        let field_sig = read_signature_attribute(&mut c, &cp)?;
 
         // Skip synthetic fields (0x1000)
         if f_flags & 0x1000 != 0 {
@@ -235,9 +409,11 @@ pub fn parse_class_bytes(bytes: &[u8]) -> Result<ParsedClassFile, ClassParseErro
         if consumed != desc.len() {
             return Err(ClassParseError::InvalidDescriptor(desc));
         }
+        let generic_type = field_sig.as_deref().and_then(|s| parse_field_signature(s).ok());
         fields.push(ClassFieldInfo {
             name,
             type_name: ty,
+            generic_type,
             descriptor: desc,
             is_public: f_flags & 0x0001 != 0,
             is_private: f_flags & 0x0002 != 0,
@@ -252,7 +428,7 @@ pub fn parse_class_bytes(bytes: &[u8]) -> Result<ParsedClassFile, ClassParseErro
         let m_flags = c.read_u2()?;
         let name_idx = c.read_u2()?;
         let desc_idx = c.read_u2()?;
-        skip_attributes(&mut c)?;
+        let method_sig = read_signature_attribute(&mut c, &cp)?;
 
         // Skip synthetic/bridge methods (0x1000 | 0x0040)
         if m_flags & 0x1040 != 0 {
@@ -264,10 +440,20 @@ pub fn parse_class_bytes(bytes: &[u8]) -> Result<ParsedClassFile, ClassParseErro
             continue;
         }
         let (param_types, return_type) = parse_method_descriptor(&desc)?;
+        let parsed_sig = method_sig
+            .as_deref()
+            .and_then(|s| parse_method_signature(s).ok());
+        let (type_params, generic_param_types, generic_return_type) = match parsed_sig {
+            Some(ms) => (ms.type_params, ms.param_types, Some(ms.return_type)),
+            None => (Vec::new(), Vec::new(), None),
+        };
         methods.push(ClassMethodInfo {
             name,
+            type_params,
             param_types,
+            generic_param_types,
             return_type,
+            generic_return_type,
             descriptor: desc,
             is_public: m_flags & 0x0001 != 0,
             is_private: m_flags & 0x0002 != 0,
@@ -276,12 +462,24 @@ pub fn parse_class_bytes(bytes: &[u8]) -> Result<ParsedClassFile, ClassParseErro
         });
     }
 
+    let class_sig = read_signature_attribute(&mut c, &cp)?;
+    let parsed_class_sig = class_sig
+        .as_deref()
+        .and_then(|s| parse_class_signature(s).ok());
+    let (type_params, generic_super_class, generic_interfaces) = match parsed_class_sig {
+        Some(cs) => (cs.type_params, Some(cs.super_class), cs.interfaces),
+        None => (Vec::new(), None, Vec::new()),
+    };
+
     Ok(ParsedClassFile {
         fqn,
         simple_name,
         package,
+        type_params,
         super_class,
+        generic_super_class,
         interfaces,
+        generic_interfaces,
         is_public: access_flags & 0x0001 != 0,
         is_final: access_flags & 0x0010 != 0,
         is_abstract: access_flags & 0x0400 != 0,
@@ -290,6 +488,31 @@ pub fn parse_class_bytes(bytes: &[u8]) -> Result<ParsedClassFile, ClassParseErro
         fields,
         methods,
     })
+}
+
+fn read_signature_attribute(
+    c: &mut Cursor,
+    cp: &[CpEntry],
+) -> Result<Option<String>, ClassParseError> {
+    let count = c.read_u2()? as usize;
+    let mut sig = None;
+    for _ in 0..count {
+        let name_idx = c.read_u2()?;
+        let len = usize::try_from(c.read_u4()?).map_err(|_| ClassParseError::Overflow)?;
+        if sig.is_none() && len == 2 {
+            if let Ok(attr_name) = resolve_cp_utf8(cp, name_idx) {
+                if attr_name == "Signature" {
+                    let sig_idx = c.read_u2()?;
+                    if let Ok(s) = resolve_cp_utf8(cp, sig_idx) {
+                        sig = Some(s);
+                    }
+                    continue;
+                }
+            }
+        }
+        c.skip(len)?;
+    }
+    Ok(sig)
 }
 
 fn skip_attributes(c: &mut Cursor) -> Result<(), ClassParseError> {
@@ -337,7 +560,10 @@ pub fn parse_field_descriptor(desc: &str) -> Result<(String, usize), ClassParseE
     parse_type_descriptor(desc, false)
 }
 
-fn parse_type_descriptor(desc: &str, allow_void: bool) -> Result<(String, usize), ClassParseError> {
+fn parse_type_descriptor(
+    desc: &str,
+    allow_void: bool,
+) -> Result<(String, usize), ClassParseError> {
     let bytes = desc.as_bytes();
     if bytes.is_empty() {
         return Err(ClassParseError::InvalidDescriptor(desc.to_string()));
@@ -407,6 +633,310 @@ pub fn parse_method_descriptor(desc: &str) -> Result<(Vec<String>, String), Clas
         return Err(ClassParseError::InvalidDescriptor(desc.to_string()));
     }
     Ok((params, ret))
+}
+
+/// Parses a JVMS §4.7.9.1 `ClassSignature`.
+pub fn parse_class_signature(sig: &str) -> Result<ClassSignature, ClassParseError> {
+    let mut p = SigParser::new(sig);
+    let type_params = p.parse_type_parameters_opt()?;
+    let super_class = p.parse_class_type_signature()?;
+    let mut interfaces = Vec::new();
+    while !p.is_eof() {
+        interfaces.push(p.parse_class_type_signature()?);
+    }
+    Ok(ClassSignature {
+        type_params,
+        super_class,
+        interfaces,
+    })
+}
+
+/// Parses a JVMS §4.7.9.1 `FieldSignature` (`ReferenceTypeSignature`).
+pub fn parse_field_signature(sig: &str) -> Result<GenericType, ClassParseError> {
+    let mut p = SigParser::new(sig);
+    let ty = p.parse_field_type_signature()?;
+    if !p.is_eof() {
+        return Err(p.err());
+    }
+    Ok(ty)
+}
+
+/// Parses a JVMS §4.7.9.1 `MethodSignature`.
+pub fn parse_method_signature(sig: &str) -> Result<MethodSignature, ClassParseError> {
+    let mut p = SigParser::new(sig);
+    let type_params = p.parse_type_parameters_opt()?;
+    p.expect(b'(')?;
+    let mut param_types = Vec::new();
+    while p.peek() != Some(b')') {
+        if p.is_eof() {
+            return Err(p.err());
+        }
+        param_types.push(p.parse_java_type_signature(false)?);
+    }
+    p.expect(b')')?;
+    let return_type = p.parse_java_type_signature(true)?;
+    let mut throws_types = Vec::new();
+    while p.peek() == Some(b'^') {
+        p.expect(b'^')?;
+        match p.peek() {
+            Some(b'L' | b'T') => throws_types.push(p.parse_field_type_signature()?),
+            _ => return Err(p.err()),
+        }
+    }
+    if !p.is_eof() {
+        return Err(p.err());
+    }
+    Ok(MethodSignature {
+        type_params,
+        param_types,
+        return_type,
+        throws_types,
+    })
+}
+
+struct SigParser<'a> {
+    input: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+    depth: usize,
+}
+
+impl<'a> SigParser<'a> {
+    fn new(input: &'a str) -> Self {
+        Self {
+            input,
+            bytes: input.as_bytes(),
+            pos: 0,
+            depth: 0,
+        }
+    }
+
+    fn is_eof(&self) -> bool {
+        self.pos >= self.bytes.len()
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn err(&self) -> ClassParseError {
+        ClassParseError::InvalidSignature(self.input.to_string())
+    }
+
+    fn enter(&mut self) -> Result<(), ClassParseError> {
+        self.depth += 1;
+        if self.depth > MAX_SIGNATURE_DEPTH {
+            return Err(self.err());
+        }
+        Ok(())
+    }
+
+    fn exit(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    fn expect(&mut self, expected: u8) -> Result<(), ClassParseError> {
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(self.err())
+        }
+    }
+
+    fn read_identifier(&mut self) -> Result<&'a str, ClassParseError> {
+        let start = self.pos;
+        let rest = &self.input[start..];
+        let mut end_rel = rest.len();
+        for (idx, ch) in rest.char_indices() {
+            if matches!(ch, '.' | ';' | '[' | '/' | '<' | '>' | ':') {
+                end_rel = idx;
+                break;
+            }
+            if ch.is_control()
+                || ch.is_whitespace()
+                || matches!(ch, '(' | ')' | '*' | '+' | '^')
+            {
+                return Err(self.err());
+            }
+        }
+        if end_rel == 0 {
+            return Err(self.err());
+        }
+        self.pos = start + end_rel;
+        Ok(&self.input[start..self.pos])
+    }
+
+    fn parse_type_parameters_opt(&mut self) -> Result<Vec<TypeParamDecl>, ClassParseError> {
+        if self.peek() != Some(b'<') {
+            return Ok(Vec::new());
+        }
+        self.enter()?;
+        self.pos += 1;
+        let mut params = Vec::new();
+        while self.peek() != Some(b'>') {
+            if self.is_eof() {
+                return Err(self.err());
+            }
+            let name = self.read_identifier()?.to_string();
+            self.expect(b':')?;
+            let mut bounds = Vec::new();
+            if matches!(self.peek(), Some(b'L' | b'[' | b'T')) {
+                bounds.push(self.parse_field_type_signature()?);
+            }
+            while self.peek() == Some(b':') {
+                self.pos += 1;
+                bounds.push(self.parse_field_type_signature()?);
+            }
+            params.push(TypeParamDecl { name, bounds });
+        }
+        if params.is_empty() {
+            return Err(self.err());
+        }
+        self.expect(b'>')?;
+        self.exit();
+        Ok(params)
+    }
+
+    fn parse_class_type_signature(&mut self) -> Result<GenericType, ClassParseError> {
+        self.enter()?;
+        self.expect(b'L')?;
+        let mut pkg_parts: Vec<&str> = Vec::new();
+        let mut ident = self.read_identifier()?;
+        while self.peek() == Some(b'/') {
+            pkg_parts.push(ident);
+            self.pos += 1;
+            ident = self.read_identifier()?;
+        }
+        let type_args = self.parse_type_arguments_opt()?;
+        let mut full_fqn = if pkg_parts.is_empty() {
+            canonicalize_internal_name(ident)
+        } else {
+            format!("{}.{}", pkg_parts.join("."), canonicalize_internal_name(ident))
+        };
+        let mut current = GenericType::Class {
+            fqn: full_fqn.clone(),
+            type_args,
+            outer: None,
+        };
+        while self.peek() == Some(b'.') {
+            self.pos += 1;
+            let inner_ident = self.read_identifier()?;
+            let inner_args = self.parse_type_arguments_opt()?;
+            full_fqn = format!("{full_fqn}.{}", canonicalize_internal_name(inner_ident));
+            current = GenericType::Class {
+                fqn: full_fqn.clone(),
+                type_args: inner_args,
+                outer: Some(Box::new(current)),
+            };
+        }
+        self.expect(b';')?;
+        self.exit();
+        Ok(current)
+    }
+
+    fn parse_type_arguments_opt(&mut self) -> Result<Vec<TypeArgument>, ClassParseError> {
+        if self.peek() != Some(b'<') {
+            return Ok(Vec::new());
+        }
+        self.enter()?;
+        self.pos += 1;
+        let mut args = Vec::new();
+        while self.peek() != Some(b'>') {
+            if self.is_eof() {
+                return Err(self.err());
+            }
+            let arg = match self.peek() {
+                Some(b'*') => {
+                    self.pos += 1;
+                    TypeArgument::Wildcard
+                }
+                Some(b'+') => {
+                    self.pos += 1;
+                    TypeArgument::Extends(self.parse_field_type_signature()?)
+                }
+                Some(b'-') => {
+                    self.pos += 1;
+                    TypeArgument::Super(self.parse_field_type_signature()?)
+                }
+                _ => TypeArgument::Exact(self.parse_field_type_signature()?),
+            };
+            args.push(arg);
+        }
+        if args.is_empty() {
+            return Err(self.err());
+        }
+        self.expect(b'>')?;
+        self.exit();
+        Ok(args)
+    }
+
+    fn parse_field_type_signature(&mut self) -> Result<GenericType, ClassParseError> {
+        self.enter()?;
+        let res = match self.peek() {
+            Some(b'L') => self.parse_class_type_signature(),
+            Some(b'T') => {
+                self.pos += 1;
+                let name = self.read_identifier()?.to_string();
+                self.expect(b';')?;
+                Ok(GenericType::TypeVariable(name))
+            }
+            Some(b'[') => {
+                self.pos += 1;
+                let inner = self.parse_java_type_signature(false)?;
+                Ok(GenericType::Array(Box::new(inner)))
+            }
+            _ => Err(self.err()),
+        };
+        self.exit();
+        res
+    }
+
+    fn parse_java_type_signature(&mut self, allow_void: bool) -> Result<GenericType, ClassParseError> {
+        self.enter()?;
+        let res = match self.peek() {
+            Some(b'B') => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("byte".to_string()))
+            }
+            Some(b'C') => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("char".to_string()))
+            }
+            Some(b'D') => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("double".to_string()))
+            }
+            Some(b'F') => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("float".to_string()))
+            }
+            Some(b'I') => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("int".to_string()))
+            }
+            Some(b'J') => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("long".to_string()))
+            }
+            Some(b'S') => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("short".to_string()))
+            }
+            Some(b'Z') => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("boolean".to_string()))
+            }
+            Some(b'V') if allow_void => {
+                self.pos += 1;
+                Ok(GenericType::Primitive("void".to_string()))
+            }
+            Some(b'L' | b'T' | b'[') => self.parse_field_type_signature(),
+            _ => Err(self.err()),
+        };
+        self.exit();
+        res
+    }
 }
 
 /// Unqualified exported packages parsed from a `module-info.class` `Module` attribute.

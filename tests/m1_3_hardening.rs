@@ -31,13 +31,7 @@ fn unicode_and_emoji_positions_align_utf16() {
 fn point_to_lsp_position_clamps_out_of_bounds_row() {
     let src = "class A {\n    int x = 1;\n}";
     let idx = LineIndex::new(src);
-    let pos = idx.point_to_lsp_position(
-        src,
-        Point {
-            row: 999,
-            column: 50,
-        },
-    );
+    let pos = idx.point_to_lsp_position(src, Point { row: 999, column: 50 });
     assert_eq!(pos.line, 2);
     assert_eq!(pos.character, 1);
 }
@@ -174,11 +168,7 @@ fn invalid_edit_does_not_corrupt_text_or_advance_version() {
 fn same_uri_multithreaded_edits_verify_outcomes_and_final_state() {
     let mgr = Arc::new(DocumentManager::new());
     let uri = Url::parse("file:///SameUriConcurrent.java").unwrap();
-    mgr.open(
-        uri.clone(),
-        1,
-        "class SameUriConcurrent { int v = 1; }".to_string(),
-    );
+    mgr.open(uri.clone(), 1, "class SameUriConcurrent { int v = 1; }".to_string());
 
     let start_barrier = Arc::new(Barrier::new(4));
     let mut handles = Vec::new();
@@ -360,9 +350,7 @@ async fn coordinator_rapid_open_change_close_reopen_and_cleanup() {
     // Repeated open/close cycles must not accumulate workers
     for i in 0..30 {
         let u = Url::parse(&format!("file:///Cycle{i}.java")).unwrap();
-        coord
-            .open(u.clone(), 1, format!("class Cycle{i} {{}}"))
-            .await;
+        coord.open(u.clone(), 1, format!("class Cycle{i} {{}}")).await;
         coord.close(u).await;
     }
 
@@ -423,11 +411,7 @@ async fn coordinator_retires_workers_before_shutdown_and_never_loses_reopen() {
     // 1. Rapid close -> immediate reopen cycles on the SAME URI: no accepted op may be lost.
     for cycle in 1..=25i32 {
         coord
-            .open(
-                uri.clone(),
-                1,
-                format!("class Cycle{cycle} {{ int a = 1; }}"),
-            )
+            .open(uri.clone(), 1, format!("class Cycle{cycle} {{ int a = 1; }}"))
             .await;
         coord
             .change(

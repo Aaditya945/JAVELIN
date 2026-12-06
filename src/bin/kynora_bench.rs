@@ -94,13 +94,11 @@ fn wait_for_exit_timeout(child: &mut Child, timeout: Duration) -> bool {
 }
 
 fn measure_lsp_startup_and_ram() -> Option<(Duration, Duration, Option<f64>)> {
-    let exe = std::env::current_exe()
-        .ok()?
-        .with_file_name(if cfg!(windows) {
-            "kynora-java-lsp.exe"
-        } else {
-            "kynora-java-lsp"
-        });
+    let exe = std::env::current_exe().ok()?.with_file_name(if cfg!(windows) {
+        "kynora-java-lsp.exe"
+    } else {
+        "kynora-java-lsp"
+    });
     if !exe.exists() {
         return None;
     }
@@ -190,10 +188,7 @@ fn query_process_ram_mb(pid: u32) -> Option<f64> {
         ])
         .output()
         .ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse::<f64>()
-        .ok()
+    String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().ok()
 }
 
 #[cfg(not(windows))]
@@ -239,8 +234,11 @@ fn main() {
     let inc_avg = t_inc.elapsed() / 50;
 
     let snap = mgr.get_snapshot(&uri).unwrap();
-    let diags =
-        collect_syntax_diagnostics(snap.tree.as_ref().unwrap(), &snap.text, &snap.line_index);
+    let diags = collect_syntax_diagnostics(
+        snap.tree.as_ref().unwrap(),
+        &snap.text,
+        &snap.line_index,
+    );
 
     println!("=== Kynora Java Engine M1.3.1 Benchmark ===");
     if let Some((spawn_t, init_t, ram)) = measure_lsp_startup_and_ram() {
@@ -250,17 +248,9 @@ fn main() {
             println!("Post-init Idle RAM   : {:.2} MB", mb);
         }
     }
-    println!(
-        "Sample size          : {} bytes (~{} lines)",
-        sample.len(),
-        sample.lines().count()
-    );
+    println!("Sample size          : {} bytes (~{} lines)", sample.len(), sample.lines().count());
     println!("Cold parse + idx     : {:?}", cold_elapsed);
-    println!(
-        "Symbol extraction    : {:?} ({} top-level items)",
-        syms_elapsed,
-        syms.len()
-    );
+    println!("Symbol extraction    : {:?} ({} top-level items)", syms_elapsed, syms.len());
     println!("Avg incremental      : {:?} (50 edits)", inc_avg);
     println!("Diagnostics count    : {}", diags.len());
 }

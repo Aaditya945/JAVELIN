@@ -195,9 +195,7 @@ fn apply_incremental_edit(
         .ok_or_else(|| EditError::InvalidRange(format!("invalid end {:?}", range.end)))?;
 
     if start_byte > old_end_byte || old_end_byte > text.len() {
-        return Err(EditError::InvalidRange(
-            "byte range out of bounds".to_string(),
-        ));
+        return Err(EditError::InvalidRange("byte range out of bounds".to_string()));
     }
 
     let new_end_byte = start_byte + replacement.len();
