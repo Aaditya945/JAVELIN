@@ -216,6 +216,7 @@ pub struct ClassMethodInfo {
     pub is_protected: bool,
     pub is_private: bool,
     pub is_static: bool,
+    pub is_varargs: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -459,6 +460,7 @@ pub fn parse_class_bytes(bytes: &[u8]) -> Result<ParsedClassFile, ClassParseErro
             is_private: m_flags & 0x0002 != 0,
             is_protected: m_flags & 0x0004 != 0,
             is_static: m_flags & 0x0008 != 0,
+            is_varargs: m_flags & 0x0080 != 0,
         });
     }
 

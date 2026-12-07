@@ -239,6 +239,7 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
                 is_protected: false,
                 is_private: false,
                 is_static: false,
+                is_varargs: false,
             },
             ClassMethodInfo {
                 name: "hidden".into(),
@@ -252,6 +253,7 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
                 is_protected: false,
                 is_private: true,
                 is_static: false,
+                is_varargs: false,
             },
         ],
     };
@@ -282,6 +284,7 @@ fn inheritance_dedup_static_private_filtering_and_jdk_hover() {
             is_protected: false,
             is_private: false,
             is_static: false,
+            is_varargs: false,
         }],
     };
     cp.insert_class_if_absent(parent, ClassOrigin::FallbackJdkMetadata);
@@ -368,6 +371,7 @@ fn project_source_completion_utf8_safety_and_precedence() {
             is_protected: false,
             is_private: false,
             is_static: false,
+            is_varargs: false,
         }],
     };
     assert!(cp.insert_class_if_absent(binary_dog, ClassOrigin::FallbackJdkMetadata));
@@ -906,6 +910,7 @@ fn project_class_extends_external_jdk_and_jar_superclass() {
                 is_protected: false,
                 is_private: false,
                 is_static: false,
+                is_varargs: false,
             },
             ClassMethodInfo {
                 name: "jarSecret".into(),
@@ -919,6 +924,7 @@ fn project_class_extends_external_jdk_and_jar_superclass() {
                 is_protected: false,
                 is_private: true,
                 is_static: false,
+                is_varargs: false,
             },
         ],
     };
@@ -1026,6 +1032,7 @@ fn chained_external_superclass_and_same_package_resolution() {
                 is_protected: false,
                 is_private: false,
                 is_static: false,
+                is_varargs: false,
             },
             ClassMethodInfo {
                 name: "helperSecret".into(),
@@ -1039,6 +1046,7 @@ fn chained_external_superclass_and_same_package_resolution() {
                 is_protected: false,
                 is_private: true,
                 is_static: false,
+                is_varargs: false,
             },
         ],
     };
@@ -1081,6 +1089,7 @@ fn chained_external_superclass_and_same_package_resolution() {
             is_protected: false,
             is_private: false,
             is_static: false,
+            is_varargs: false,
         }],
     };
     cp.insert_class_if_absent(jar_base_cls, ClassOrigin::Jar(std::path::PathBuf::from("ext.jar")));
@@ -1115,6 +1124,7 @@ fn chained_external_superclass_and_same_package_resolution() {
                     is_protected: false,
                     is_private: false,
                     is_static: false,
+                    is_varargs: false,
                 }],
             },
             ClassOrigin::Jar(std::path::PathBuf::from("ext.jar")),
@@ -1628,6 +1638,7 @@ fn cross_index_explicit_import_shadows_same_package_project_type() {
                 is_protected: false,
                 is_private: false,
                 is_static: false,
+                is_varargs: false,
             }],
         },
         ClassOrigin::Jar(std::path::PathBuf::from("sql.jar")),

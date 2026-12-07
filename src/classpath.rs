@@ -33,7 +33,7 @@ pub struct ClasspathEntry {
     pub origin: ClassOrigin,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReceiverKind {
     Instance,
     StaticType,
@@ -721,6 +721,12 @@ impl ClasspathIndex {
                 m("split", vec!["java.lang.String"], "java.lang.String[]", false),
                 m("valueOf", vec!["java.lang.Object"], "java.lang.String", true),
             ]),
+            cls("java.lang.StringBuilder", Some("java.lang.Object"), vec!["java.lang.CharSequence"], false, false, true, false, true, vec![], vec![
+                m("append", vec!["java.lang.String"], "java.lang.StringBuilder", false),
+                m("reverse", vec![], "java.lang.StringBuilder", false),
+                m("length", vec![], "int", false),
+                m("toString", vec![], "java.lang.String", false),
+            ]),
             cls("java.io.InputStream", Some("java.lang.Object"), vec![], false, false, true, true, false, vec![], vec![
                 m("read", vec![], "int", false),
                 m("close", vec![], "void", false),
@@ -728,7 +734,11 @@ impl ClasspathIndex {
             cls("java.io.PrintStream", Some("java.lang.Object"), vec![], false, false, true, false, false, vec![], vec![
                 m("println", vec!["java.lang.String"], "void", false),
                 m("print", vec!["java.lang.String"], "void", false),
-                m("printf", vec!["java.lang.String", "java.lang.Object[]"], "java.io.PrintStream", false),
+                {
+                    let mut pm = m("printf", vec!["java.lang.String", "java.lang.Object[]"], "java.io.PrintStream", false);
+                    pm.is_varargs = true;
+                    pm
+                },
             ]),
             cls("java.lang.System", Some("java.lang.Object"), vec![], false, false, true, false, true, vec![
                 f("out", "java.io.PrintStream", true),
@@ -885,6 +895,7 @@ fn m(name: &str, params: Vec<&str>, ret: &str, is_static: bool) -> ClassMethodIn
         is_protected: false,
         is_private: false,
         is_static,
+        is_varargs: false,
     }
 }
 
@@ -908,6 +919,7 @@ fn mg(
         is_protected: false,
         is_private: false,
         is_static,
+        is_varargs: false,
     }
 }
 

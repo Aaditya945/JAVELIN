@@ -91,6 +91,7 @@ pub struct ScopedSymbol {
     pub is_protected: bool,
     pub is_private: bool,
     pub is_static: bool,
+    pub is_varargs: bool,
     pub supertypes: Vec<String>,
     pub type_params: Vec<TypeParamDecl>,
     pub param_types: Vec<String>,
@@ -147,6 +148,7 @@ fn collect_node(
                     is_protected: false,
                     is_private: false,
                     is_static: false,
+                    is_varargs: false,
                     supertypes: Vec::new(),
                     type_params: Vec::new(),
                     param_types: Vec::new(),
@@ -208,6 +210,7 @@ fn collect_node(
                             is_protected: false,
                             is_private: false,
                             is_static: false,
+                            is_varargs: false,
                             supertypes: Vec::new(),
                             type_params: Vec::new(),
                             param_types: Vec::new(),
@@ -266,6 +269,7 @@ fn collect_node(
                     is_protected,
                     is_private,
                     is_static,
+                    is_varargs: false,
                     supertypes,
                     type_params,
                     param_types: Vec::new(),
@@ -311,6 +315,7 @@ fn collect_node(
                                     is_protected: false,
                                     is_private: false,
                                     is_static: false,
+                                    is_varargs: false,
                                     supertypes: Vec::new(),
                                     type_params: Vec::new(),
                                     param_types: Vec::new(),
@@ -368,6 +373,7 @@ fn collect_node(
                     is_protected: false,
                     is_private: false,
                     is_static: true,
+                    is_varargs: false,
                     supertypes: Vec::new(),
                     type_params: Vec::new(),
                     param_types: Vec::new(),
@@ -406,6 +412,7 @@ fn collect_node(
                 .map(|n| extract_generic_param_types(n, source))
                 .unwrap_or_default();
             let generic_ret_type = ret_type.as_deref().and_then(parse_source_generic_type);
+            let is_varargs = params_node.is_some_and(has_spread_parameter);
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = node_text(name_node, source);
                 let tp_prefix = if type_params.is_empty() {
@@ -430,6 +437,7 @@ fn collect_node(
                     is_protected,
                     is_private,
                     is_static,
+                    is_varargs,
                     supertypes: Vec::new(),
                     type_params,
                     param_types,
@@ -477,6 +485,7 @@ fn collect_node(
                             is_protected: false,
                             is_private: false,
                             is_static: false,
+                            is_varargs: false,
                             supertypes: Vec::new(),
                             type_params: Vec::new(),
                             param_types: Vec::new(),
@@ -509,6 +518,7 @@ fn collect_node(
                                     is_protected: false,
                                     is_private: false,
                                     is_static: false,
+                                    is_varargs: false,
                                     supertypes: Vec::new(),
                                     type_params: Vec::new(),
                                     param_types: Vec::new(),
@@ -557,6 +567,7 @@ fn collect_node(
                     is_protected: false,
                     is_private: false,
                     is_static: false,
+                    is_varargs: false,
                     supertypes: Vec::new(),
                     type_params: Vec::new(),
                     param_types: Vec::new(),
@@ -595,6 +606,7 @@ fn collect_node(
                     is_protected: false,
                     is_private: false,
                     is_static: false,
+                    is_varargs: false,
                     supertypes: Vec::new(),
                     type_params: Vec::new(),
                     param_types: Vec::new(),
@@ -656,6 +668,7 @@ fn collect_node(
                             is_protected,
                             is_private,
                             is_static,
+                            is_varargs: false,
                             supertypes: Vec::new(),
                             type_params: Vec::new(),
                             param_types: Vec::new(),
@@ -698,6 +711,7 @@ fn collect_node(
                     is_protected: false,
                     is_private: false,
                     is_static: false,
+                    is_varargs: false,
                     supertypes: Vec::new(),
                     type_params: Vec::new(),
                     param_types: Vec::new(),
@@ -1046,6 +1060,17 @@ fn collect_type_names(node: Node, source: &str, out: &mut Vec<String>) {
             }
         }
     }
+}
+
+
+fn has_spread_parameter(params_node: Node) -> bool {
+    let mut cursor = params_node.walk();
+    for c in params_node.children(&mut cursor) {
+        if c.kind() == "spread_parameter" {
+            return true;
+        }
+    }
+    false
 }
 
 fn extract_param_types(params_node: Node, source: &str) -> Vec<String> {
