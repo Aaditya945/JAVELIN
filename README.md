@@ -14,7 +14,7 @@
     <img src="https://img.shields.io/badge/license-MPL--2.0-blue?style=flat-square" alt="MPL-2.0">
   </a>
   <img src="https://img.shields.io/badge/language-Rust-orange?style=flat-square" alt="Rust">
-  <img src="https://img.shields.io/badge/runtime-Zero--JVM-success?style=flat-square" alt="Zero JVM">
+  <img src="https://img.shields.io/badge/runtime-Zero--JVM-success?style=flat-square" alt="Zero JVM"> 
 </p>
 
 JAVELIN is an independent Java Language Server built in Rust. It implements the **Language Server Protocol (LSP)** over standard input/output and provides Java editing intelligence without launching a Java Virtual Machine.
